@@ -16,7 +16,16 @@
         "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1"
       }
     },
+    "ios-simulator": {
+      "ios": {
+        "simulator": true
+      },
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1"
+      }
+    },
     "production": {
+      "distribution": "internal",
       "android": {
         "buildType": "apk"
       },

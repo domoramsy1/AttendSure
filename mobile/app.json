@@ -10,6 +10,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.attendsure.mobile",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSLocationWhenInUseUsageDescription": "AttendSure uses your location to verify presence inside campus boundaries for verified attendance records.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "AttendSure uses background location during school hours to maintain verified campus presence.",
         "NSCameraUsageDescription": "AttendSure uses the camera to scan official student QR ID cards and capture profile or excuse letter photos.",

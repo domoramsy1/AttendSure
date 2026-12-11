@@ -15,9 +15,9 @@
     "desktop:preview": "npm run build && node electron/dev-runner.cjs --preview",
     "desktop:build": "npm run build && electron-builder --win nsis",
     "desktop:build:current": "npm run build && electron-builder",
-    "desktop:build:win": "npm run build && electron-builder --win nsis portable",
-    "desktop:build:mac": "npm run build && electron-builder --mac dmg zip",
-    "desktop:build:linux": "npm run build && electron-builder --linux AppImage deb",
+    "desktop:build:win": "npm run build && electron-builder --win",
+    "desktop:build:mac": "npm run build && electron-builder --mac",
+    "desktop:build:linux": "npm run build && electron-builder --linux",
     "desktop:portable": "npm run build && electron-builder --win portable"
   },
   "build": {
@@ -42,6 +42,13 @@
             "x64",
             "arm64"
           ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         }
       ],
       "icon": "build/icon.ico"
@@ -49,7 +56,8 @@
     "mac": {
       "category": "public.app-category.education",
       "icon": "build/icon.png",
-      "hardenedRuntime": true,
+      "hardenedRuntime": false,
+      "artifactName": "AttendSure-macOS-${version}-${arch}.${ext}",
       "extendInfo": {
         "NSCameraUsageDescription": "AttendSure uses the built-in webcam to scan official student QR ID cards.",
         "NSLocationWhenInUseUsageDescription": "AttendSure uses location services to display campus boundary coordinates."
@@ -74,7 +82,8 @@
     "linux": {
       "category": "Education",
       "icon": "build/icon.png",
-      "maintainer": "AttendSure <admin@attendsure.ph>",
+      "maintainer": "AttendSure <admin@attendsure.app>",
+      "artifactName": "AttendSure-Linux-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage",
@@ -93,7 +102,7 @@
       ]
     },
     "portable": {
-      "artifactName": "AttendSure-Portable-${version}.exe"
+      "artifactName": "AttendSure-Portable-${version}-${arch}.exe"
     },
     "nsis": {
       "oneClick": false,

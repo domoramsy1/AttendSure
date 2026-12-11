@@ -1,0 +1,143 @@
+# AttendSure: Geofencing System for Attendance and Loafing Monitoring
+# Cross-OS Desktop (Windows, macOS, Linux) & Mobile (Android APK) Installer Pipeline
+# File: .github/workflows/build-installers.yml
+
+name: Build Cross-OS Desktop & Mobile Installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_origin:
+        description: "Production HTTPS origin baked into desktop & mobile builds"
+        required: false
+        default: "https://attendsure.app"
+  push:
+    tags:
+      - "*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  desktop-installers:
+    name: Desktop (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+            build_cmd: npm run desktop:build:win
+            artifact_name: AttendSure-Desktop-Windows
+          - platform: macos
+            os: macos-latest
+            build_cmd: npm run desktop:build:mac
+            artifact_name: AttendSure-Desktop-macOS
+          - platform: linux
+            os: ubuntu-latest
+            build_cmd: npm run desktop:build:linux
+            artifact_name: AttendSure-Desktop-Linux
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Web & Electron dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build native ${{ matrix.platform }} installers
+        working-directory: web
+        env:
+          VITE_CLOUDFLARE_TUNNEL_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}
+          VITE_DESKTOP_API_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: ${{ matrix.build_cmd }}
+
+      - name: Upload ${{ matrix.platform }} installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          if-no-files-found: error
+          path: |
+            web/release/*.exe
+            web/release/*.dmg
+            web/release/*.zip
+            web/release/*.AppImage
+            web/release/*.deb
+
+  android-apk:
+    name: Mobile (Android APK)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Setup JDK 17 for Android Gradle build
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Install Mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Generate Android native project (Expo Prebuild)
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_API_BASE_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}/api/v1
+        run: npx expo prebuild --platform android --clean --non-interactive
+
+      - name: Compile Android APK (universal arm64-v8a + armeabi-v7a + x86_64)
+        working-directory: mobile/android
+        env:
+          EXPO_PUBLIC_API_BASE_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}/api/v1
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare named Android APK
+        working-directory: mobile
+        run: |
+          mkdir -p dist-apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist-apk/AttendSure-Android-v1.0.0.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AttendSure-Mobile-Android-APK
+          if-no-files-found: error
+          path: mobile/dist-apk/*.apk
+
+  publish-release:
+    name: Publish Cross-OS GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [desktop-installers, android-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release with all OS installers
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*
