@@ -403,25 +403,151 @@ export const SF1ReportTab: React.FC<SF1ReportTabProps> = ({
     if (pageConfig.layoutMode === 'pageless' || activeLearnerList.length === 0) {
       return [activeLearnerList];
     }
-    const baseFirstRows = pageConfig.orientation === 'portrait' ? 26 : 18;
-    const baseNextRows = pageConfig.orientation === 'portrait' ? 36 : 26;
-    const heightScale = pageHeightInches / 8.5;
-    const rowsFirst = Math.max(10, Math.floor(baseFirstRows * heightScale));
-    const rowsNext = Math.max(14, Math.floor(baseNextRows * heightScale));
 
-    if (activeLearnerList.length <= rowsFirst) {
+    const printableHeightIn = Math.max(
+      4.0,
+      pageHeightInches - (pageConfig.margins.top || 0.25) - (pageConfig.margins.bottom || 0.25)
+    );
+    const printableWidthIn = Math.max(
+      5.5,
+      pageWidthInches - (pageConfig.margins.left || 0.25) - (pageConfig.margins.right || 0.25)
+    );
+    const isPortrait = pageConfig.orientation === 'portrait';
+
+    // Estimate each learner row's rendered height (in inches) from its longest wrapped column
+    // so multi-line addresses/names never cause any sheet (especially the last page) to overflow.
+    const widthScale = printableWidthIn / 13.5; // 13.5in = Legal Landscape printable width
+    const estimateRowHeightIn = (st: SF1LearnerRow): number => {
+      const addr = splitAddressParts(st);
+      const { gName } = parseGuardianFields(st.guardian_name, st.guardian_relationship || st.guardian_rel);
+      const colLineEstimates = [
+        Math.ceil(String(st.name || '').length / Math.max(12, Math.round(28 * widthScale))),
+        Math.ceil(String(addr.street || '').length / Math.max(8, Math.round(14 * widthScale))),
+        Math.ceil(String(addr.brgy || '').length / Math.max(7, Math.round(12 * widthScale))),
+        Math.ceil(String(addr.city || '').length / Math.max(7, Math.round(13 * widthScale))),
+        Math.ceil(String(addr.prov || '').length / Math.max(7, Math.round(12 * widthScale))),
+        Math.ceil(String(st.father_name || '').length / Math.max(8, Math.round(14 * widthScale))),
+        Math.ceil(String(st.mother_maiden_name || '').length / Math.max(8, Math.round(14 * widthScale))),
+        Math.ceil(String(gName || '').length / Math.max(6, Math.round(10 * widthScale))),
+        Math.ceil(String(st.religion || '').length / Math.max(6, Math.round(10 * widthScale))),
+        Math.ceil(String(st.ethnic_group || '').length / Math.max(6, Math.round(10 * widthScale))),
+      ];
+      const maxLines = Math.max(1, Math.min(5, ...colLineEstimates.map((v) => Math.max(1, v))));
+      const baseLineH = isPortrait ? 0.115 : 0.105;
+      const verticalPad = 0.085;
+      return verticalPad + maxLines * baseLineH;
+    };
+
+    const firstHeaderIn = isPortrait ? 1.8 : 1.62;
+    const nextHeaderIn = 0.3;
+    const tableHeadIn = isPortrait ? 0.68 : 0.56;
+    const auditFooterIn = 0.24;
+    const safetyBufferIn = 0.24;
+    // Last page includes: 3 TOTAL rows (~0.56in) + Legend/Registered/Signatories (~1.35in) + DepEdReportFooter seal (~0.92in)
+    const lastPageFooterBlockIn = isPortrait ? 3.2 : 2.85;
+    const groupBannerIn = 0.22;
+
+    const availFirstOnly = Math.max(
+      1.2,
+      printableHeightIn - firstHeaderIn - tableHeadIn - lastPageFooterBlockIn - auditFooterIn - safetyBufferIn
+    );
+    const availFirstMulti = Math.max(
+      1.8,
+      printableHeightIn - firstHeaderIn - tableHeadIn - auditFooterIn - safetyBufferIn
+    );
+    const availMiddle = Math.max(
+      2.2,
+      printableHeightIn - nextHeaderIn - tableHeadIn - auditFooterIn - safetyBufferIn
+    );
+    const availLast = Math.max(
+      1.4,
+      printableHeightIn - nextHeaderIn - tableHeadIn - lastPageFooterBlockIn - auditFooterIn - safetyBufferIn
+    );
+
+    const calcChunkHeight = (rows: SF1LearnerRow[]): number => {
+      let h = 0;
+      let sawMale = false;
+      let sawFemale = false;
+      for (const row of rows) {
+        if (groupingMode === 'SEPARATED') {
+          const isMale = String(row.sex || '').toUpperCase().startsWith('M');
+          if (isMale && !sawMale) {
+            sawMale = true;
+            h += groupBannerIn;
+          } else if (!isMale && !sawFemale) {
+            sawFemale = true;
+            h += groupBannerIn;
+          }
+        }
+        h += estimateRowHeightIn(row);
+      }
+      return h;
+    };
+
+    if (calcChunkHeight(activeLearnerList) <= availFirstOnly) {
       return [activeLearnerList];
     }
 
     const pages: SF1LearnerRow[][] = [];
-    pages.push(activeLearnerList.slice(0, rowsFirst));
-    let idx = rowsFirst;
-    while (idx < activeLearnerList.length) {
-      pages.push(activeLearnerList.slice(idx, idx + rowsNext));
-      idx += rowsNext;
+    let cursor = 0;
+
+    // Fill Page 1 (with full DepEd header, without last-page footer block)
+    const firstPage: SF1LearnerRow[] = [];
+    while (cursor < activeLearnerList.length) {
+      const candidate = [...firstPage, activeLearnerList[cursor]];
+      if (firstPage.length > 0 && calcChunkHeight(candidate) > availFirstMulti) break;
+      firstPage.push(activeLearnerList[cursor]);
+      cursor += 1;
     }
+    pages.push(firstPage);
+
+    // Fill subsequent pages, reserving space for the tall last-page summary/legend/signatory/seal footer
+    while (cursor < activeLearnerList.length) {
+      const remaining = activeLearnerList.slice(cursor);
+      if (calcChunkHeight(remaining) <= availLast) {
+        pages.push(remaining);
+        break;
+      }
+
+      // Take a middle page chunk, leaving at least 1 row for the final page so the last page is never empty
+      const chunk: SF1LearnerRow[] = [];
+      while (cursor < activeLearnerList.length - 1) {
+        const candidate = [...chunk, activeLearnerList[cursor]];
+        if (chunk.length > 0 && calcChunkHeight(candidate) > availMiddle) break;
+        chunk.push(activeLearnerList[cursor]);
+        cursor += 1;
+      }
+
+      // If the leftover after this middle page fits on the last page, balance the final two pages
+      // cleanly so the last page isn't left with an awkward 1-2 row orphan when avoidable.
+      const afterChunk = activeLearnerList.slice(cursor);
+      if (calcChunkHeight(afterChunk) <= availLast && afterChunk.length < 4 && chunk.length >= 6) {
+        const moveCount = Math.min(4 - afterChunk.length, Math.floor(chunk.length / 2));
+        const balancedNext = chunk.slice(chunk.length - moveCount).concat(afterChunk);
+        if (calcChunkHeight(balancedNext) <= availLast) {
+          pages.push(chunk.slice(0, chunk.length - moveCount));
+          pages.push(balancedNext);
+          break;
+        }
+      }
+
+      pages.push(chunk);
+    }
+
     return pages;
-  }, [reportData, activeLearnerList, pageConfig.layoutMode, pageConfig.orientation, pageHeightInches]);
+  }, [
+    reportData,
+    activeLearnerList,
+    groupingMode,
+    pageConfig.layoutMode,
+    pageConfig.orientation,
+    pageConfig.margins.top,
+    pageConfig.margins.bottom,
+    pageConfig.margins.left,
+    pageConfig.margins.right,
+    pageHeightInches,
+    pageWidthInches,
+  ]);
 
   const renderLearnerRow = (st: SF1LearnerRow, rowNum: number) => {
     const addr = splitAddressParts(st);
@@ -656,7 +782,9 @@ export const SF1ReportTab: React.FC<SF1ReportTabProps> = ({
                 style={{
                   backgroundColor: pageConfig.pageColor || '#ffffff',
                   color: '#000000',
-                  width: isPrinting ? '100%' : `${pageWidthInches}in`,
+                  width: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
+                  minWidth: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
+                  maxWidth: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
                   minHeight:
                     pageConfig.layoutMode === 'pageless'
                       ? 'auto'
@@ -708,53 +836,74 @@ export const SF1ReportTab: React.FC<SF1ReportTabProps> = ({
                   )}
 
                   <table style={sf1MainTable}>
+                    <colgroup>
+                      <col style={{ width: '2.2%' }} />
+                      <col style={{ width: '7.0%' }} />
+                      <col style={{ width: '12.5%' }} />
+                      <col style={{ width: '2.4%' }} />
+                      <col style={{ width: '5.2%' }} />
+                      <col style={{ width: '2.6%' }} />
+                      <col style={{ width: '4.8%' }} />
+                      <col style={{ width: '4.6%' }} />
+                      <col style={{ width: '4.6%' }} />
+                      <col style={{ width: '6.4%' }} />
+                      <col style={{ width: '5.4%' }} />
+                      <col style={{ width: '5.7%' }} />
+                      <col style={{ width: '5.1%' }} />
+                      <col style={{ width: '6.3%' }} />
+                      <col style={{ width: '6.3%' }} />
+                      <col style={{ width: '4.0%' }} />
+                      <col style={{ width: '3.5%' }} />
+                      <col style={{ width: '6.0%' }} />
+                      <col style={{ width: '5.4%' }} />
+                    </colgroup>
                     <thead>
                       <tr>
-                        <th rowSpan={2} style={{ ...thCell, width: '2.2%' }}>#</th>
-                        <th rowSpan={2} style={{ ...thCell, width: '7.0%' }}>LRN</th>
-                        <th rowSpan={2} style={{ ...thCell, width: '12.5%' }}>
+                        <th rowSpan={2} style={thCell}>#</th>
+                        <th rowSpan={2} style={thCell}>LRN</th>
+                        <th rowSpan={2} style={thCell}>
                           NAME<br />
                           <span style={subThText}>(Last Name, First Name, Middle Name)</span>
                         </th>
-                        <th rowSpan={2} style={{ ...thCell, width: '2.4%' }}>
+                        <th rowSpan={2} style={thCell}>
                           Sex<br />
                           <span style={subThText}>(M/F)</span>
                         </th>
-                        <th rowSpan={2} style={{ ...thCell, width: '5.2%' }}>
+                        <th rowSpan={2} style={thCell}>
                           BIRTH DATE<br />
                           <span style={subThText}>(mm/dd/yyyy)</span>
                         </th>
-                        <th rowSpan={2} style={{ ...thCell, width: '2.6%' }}>
+                        <th rowSpan={2} style={thCell}>
                           AGE as of<br />1st Friday<br />June
                         </th>
-                        <th rowSpan={2} style={{ ...thCell, width: '4.8%' }}>MOTHER<br />TONGUE</th>
-                        <th rowSpan={2} style={{ ...thCell, width: '4.6%' }}>
+                        <th rowSpan={2} style={thCell}>MOTHER<br />TONGUE</th>
+                        <th rowSpan={2} style={thCell}>
                           IP<br />
                           <span style={subThText}>(Ethnic Group)</span>
                         </th>
-                        <th rowSpan={2} style={{ ...thCell, width: '4.6%' }}>RELIGION</th>
+                        <th rowSpan={2} style={thCell}>RELIGION</th>
                         <th colSpan={4} style={thCell}>ADDRESS</th>
                         <th colSpan={2} style={thCell}>PARENTS</th>
                         <th colSpan={2} style={thCell}>
                           GUARDIAN <span style={subThText}>(If not Parent)</span>
                         </th>
-                        <th rowSpan={2} style={{ ...thCell, width: '6.0%' }}>
+                        <th rowSpan={2} style={thCell}>
                           Contact Number<br />of Parent or<br />Guardian
                         </th>
-                        <th rowSpan={2} style={{ ...thCell, width: '5.4%' }}>
+                        <th rowSpan={2} style={thCell}>
                           REMARKS<br />
                           <span style={subThText}>(Refer to legend)</span>
                         </th>
                       </tr>
                       <tr>
-                        <th style={{ ...thCell, width: '6.5%' }}>House #/ Street/<br />Sitio/ Purok</th>
-                        <th style={{ ...thCell, width: '5.5%' }}>Barangay</th>
-                        <th style={{ ...thCell, width: '5.8%' }}>Municipality/<br />City</th>
-                        <th style={{ ...thCell, width: '5.2%' }}>Province</th>
-                        <th style={{ ...thCell, width: '6.3%' }}>Father&apos;s Name</th>
-                        <th style={{ ...thCell, width: '6.3%' }}>Mother&apos;s Maiden Name</th>
-                        <th style={{ ...thCell, width: '4.0%' }}>Name</th>
-                        <th style={{ ...thCell, width: '3.5%' }}>Relation-<br />ship</th>
+                        <th style={thCell}>House #/ Street/<br />Sitio/ Purok</th>
+                        <th style={thCell}>Barangay</th>
+                        <th style={thCell}>Municipality/<br />City</th>
+                        <th style={thCell}>Province</th>
+                        <th style={thCell}>Father&apos;s Name</th>
+                        <th style={thCell}>Mother&apos;s Maiden Name</th>
+                        <th style={thCell}>Name</th>
+                        <th style={thCell}>Relation-<br />ship</th>
                       </tr>
                     </thead>
 

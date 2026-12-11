@@ -645,7 +645,9 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
                   setActiveCameraId(nextId);
                   try {
                     localStorage.setItem(PREFERRED_CAMERA_KEY, nextId);
-                  } catch {}
+                  } catch {
+                    // Ignore storage quota or private-mode errors
+                  }
                 }}
                 style={{ ...ui.input, width: 'auto', maxWidth: 190, padding: '6px 10px', fontSize: '0.76rem' }}
                 title="Switch between built-in and external webcam"

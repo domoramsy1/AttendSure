@@ -12,8 +12,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
-  PRODUCTION_DESKTOP_API_URL,
   clearSavedServerOverride,
+  getConfiguredCloudflareUrl,
+  getConfiguredLocalWebUrl,
   getSavedServerOverride,
   resolveBaseUrl,
   setSavedServerOverride,
@@ -38,6 +39,8 @@ export const ServerConnectionModal: React.FC<ServerConnectionModalProps> = ({
   const [inputUrl, setInputUrl] = useState<string>('');
   const [testing, setTesting] = useState<boolean>(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const configuredCloudflareUrl = getConfiguredCloudflareUrl();
+  const configuredLocalUrl = getConfiguredLocalWebUrl();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -117,7 +120,7 @@ export const ServerConnectionModal: React.FC<ServerConnectionModalProps> = ({
           <button
             type="button"
             disabled={testing}
-            onClick={() => setInputUrl(PRODUCTION_DESKTOP_API_URL)}
+            onClick={() => setInputUrl(configuredCloudflareUrl)}
             style={{
               ...ui.btnSecondary,
               padding: '6px 12px',
@@ -127,8 +130,23 @@ export const ServerConnectionModal: React.FC<ServerConnectionModalProps> = ({
             }}
           >
             <Cloud size={13} />
-            <span>School Domain (Cloudflare HTTPS)</span>
+            <span>Remote HTTPS (attendsure.app)</span>
           </button>
+          {configuredLocalUrl && (
+            <button
+              type="button"
+              disabled={testing}
+              onClick={() => setInputUrl(configuredLocalUrl)}
+              style={{
+                ...ui.btnSecondary,
+                padding: '6px 12px',
+                fontSize: fonts.size.xs,
+              }}
+            >
+              <Wifi size={13} />
+              <span>School Wi-Fi (LAN)</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={testing}
@@ -176,7 +194,7 @@ export const ServerConnectionModal: React.FC<ServerConnectionModalProps> = ({
               value={inputUrl}
               disabled={testing}
               onChange={(e) => setInputUrl(e.target.value)}
-              placeholder="https://your-school.trycloudflare.com or http://192.168.100.9:8000"
+              placeholder="https://attendsure.app or http://192.168.100.9:8000"
               style={{
                 width: '100%',
                 border: 'none',

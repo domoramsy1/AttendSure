@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — School Rollout & Presentation Pack
 
-**Document Version:** 3.2  
+**Document Version:** 1.0.0  
 **Last Updated:** December 11, 2026
 
 A practical, plain-English presentation blueprint and live demonstration guide built around the real features running in `AttendSure`.
@@ -63,7 +63,7 @@ Every number shown on the AttendSure dashboard and safety panel comes live from 
 - **Phase 3 (Long-Term Reporting Enhancements):** Multi-year attendance trend forecasting and automated DepEd LIS/division data package integrations.
 
 ### Slide 10 — Summary & Call to Action
-- **Proven Codebase:** Verified by **223 passing automated Django tests** (**220** across the 5 core verification apps + **3** in `students`, including Haversine GPS precision, unified Admin Settings, 5-format `.pdf`/`.xls`/`.csv`/`.doc`/`.json` export, official 3-logo DepEd header/footer, versioned cache invalidation, Cloudflare/LAN access, and role-isolation checks), clean TypeScript production builds on Web and Mobile, and an **8-gate repository audit** covering zero pending migrations, 20 canonical `/api/v1/` routes, 184 Web/Mobile permission assertions, UI token consistency, plain-English vocabulary standards, and zero schedule conflicts.
+- **Proven Codebase:** Verified by **224 passing automated Django tests** (**221** across the 5 core verification apps + **3** in `students`, including Haversine GPS precision, unified Admin Settings, 5-format `.pdf`/`.xls`/`.csv`/`.doc`/`.json` export, official 3-logo DepEd header/footer, versioned cache invalidation, `https://attendsure.app` Cloudflare Tunnel & LAN access, and role-isolation checks), clean TypeScript & ESLint production builds on Web and Mobile, and an **8-gate repository audit** covering zero pending migrations, 20 canonical `/api/v1/` routes, 184 Web/Mobile permission assertions, UI token consistency, plain-English vocabulary standards, and zero schedule conflicts.
 - **Ready for Campus Pilot (Local & Remote — Zero Docker):** Deployable natively on a school office PC in minutes—supporting simultaneous **local school Wi-Fi** (zero internet required) and **remote Cloudflare Tunnel HTTPS** using devices teachers already own.
 
 ---
@@ -71,7 +71,7 @@ Every number shown on the AttendSure dashboard and safety panel comes live from 
 ## Timed 3-Minute Live Walkthrough Script
 
 > **Before Starting:**  
-> Run `python manage.py seed_competition_demo` inside `backend/`, then launch Local + Remote Cloudflare Tunnel with `.\start_demo.ps1` (or `.\start_demo.ps1 -Mode local` for offline local mode) and open `http://macasandig.attendsure.com.ph/` or your live `https://*.trycloudflare.com` URL.
+> Run `python manage.py seed_competition_demo` inside `backend/`, then launch Local + Remote Cloudflare Tunnel with `.\start_demo.ps1` (or `.\start_demo.ps1 -Mode local` for offline local mode) and open `https://attendsure.app/`, `http://localhost:5173/`, or your live `https://*.trycloudflare.com` URL.
 
 1. **[0:00 – 0:30] Landing Page & Accessibility**
    - Introduce AttendSure's core value: pure software running on existing teacher laptops, webcams, Windows PCs, and phones — zero extra equipment to buy.

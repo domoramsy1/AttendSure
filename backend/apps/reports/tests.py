@@ -799,15 +799,15 @@ class PrintPackApiTests(TestCase):
         cache.clear()
         rf = RequestFactory()
         req_local = rf.get("/api/v1/reports/dashboard/", HTTP_HOST="localhost:8000")
-        req_tailscale = rf.get(
+        req_cloudflare = rf.get(
             "/api/v1/reports/dashboard/",
-            HTTP_HOST="attendsure.tailfda8ed.ts.net",
+            HTTP_HOST="macasandig.attendsure.com.ph",
             secure=True,
         )
 
         # Populate cache under both hosts
         res_local = get_dashboard_overview(user=self.admin_user, request=req_local)
-        res_remote = get_dashboard_overview(user=self.admin_user, request=req_tailscale)
+        res_remote = get_dashboard_overview(user=self.admin_user, request=req_cloudflare)
         self.assertEqual(res_local["total_students"], 3)
         self.assertEqual(res_remote["total_students"], 3)
 
@@ -821,7 +821,7 @@ class PrintPackApiTests(TestCase):
             is_active=True,
         )
         bump_cache_version("school")
-        refreshed = get_dashboard_overview(user=self.admin_user, request=req_tailscale)
+        refreshed = get_dashboard_overview(user=self.admin_user, request=req_cloudflare)
         self.assertEqual(refreshed["total_students"], 4)
 
     def test_sdg_impact_summary_labels_estimated_projections_clearly(self):

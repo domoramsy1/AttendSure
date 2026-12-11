@@ -11,6 +11,7 @@ const {
   app,
   BrowserWindow,
   ipcMain,
+  Menu,
   nativeImage,
   net,
   protocol,
@@ -28,6 +29,8 @@ const MAX_PRINT_HTML_BYTES = 8 * 1024 * 1024;
 
 const ALLOWED_CAMERA_ORIGINS = new Set([
   APP_ORIGIN,
+  'https://attendsure.app',
+  'https://www.attendsure.app',
   'http://macasandig.attendsure.com.ph',
   'https://macasandig.attendsure.com.ph',
   'http://localhost',
@@ -64,10 +67,10 @@ let mainWindow = null;
 const pendingPrintDocuments = new Map();
 
 const TRUSTED_REMOTE_SUFFIXES = [
+  '.attendsure.app',
   '.trycloudflare.com',
   '.attendsure.com.ph',
   '.attendsure.ph',
-  '.ts.net',
 ];
 
 function isTrustedRemoteHost(hostname) {
@@ -125,7 +128,10 @@ function isPrivateOrLocalHost(hostname) {
     host === 'macasandig.attendsure.com.ph' ||
     host === 'localhost' ||
     host === '127.0.0.1' ||
-    host === '::1'
+    host === '::1' ||
+    host.endsWith('.local') ||
+    host.endsWith('.lan') ||
+    host.endsWith('.localdomain')
   ) {
     return true;
   }
@@ -545,12 +551,18 @@ if (gotSingleInstanceLock) {
   }
 
   app.whenReady().then(() => {
-    if (
-      process.platform === 'darwin' &&
-      systemPreferences &&
-      typeof systemPreferences.askForMediaAccess === 'function'
-    ) {
-      void systemPreferences.askForMediaAccess('camera').catch(() => {});
+    if (process.platform === 'darwin') {
+      // macOS requires a standard Edit/App menu so Cmd+C / Cmd+V / Cmd+A / Cmd+Q work in inputs
+      Menu.setApplicationMenu(
+        Menu.buildFromTemplate([
+          { role: 'appMenu' },
+          { role: 'editMenu' },
+          { role: 'windowMenu' },
+        ])
+      );
+      if (systemPreferences && typeof systemPreferences.askForMediaAccess === 'function') {
+        void systemPreferences.askForMediaAccess('camera').catch(() => {});
+      }
     }
     registerAppProtocol();
     configurePermissionsAndDownloads();

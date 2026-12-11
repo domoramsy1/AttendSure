@@ -82,8 +82,7 @@ export const resolveMediaUrl = (
   // Upgrade http:// media URLs to https:// when connected over Cloudflare Tunnel or an HTTPS server
   if (candidate.startsWith('http://')) {
     const lower = candidate.toLowerCase();
-    const isTunnelHost =
-      lower.includes('.trycloudflare.com/') || lower.includes('.ts.net/');
+    const isTunnelHost = lower.includes('.trycloudflare.com/');
     let matchesHttpsServer = false;
     if (serverBase && serverBase.toLowerCase().startsWith('https://')) {
       try {

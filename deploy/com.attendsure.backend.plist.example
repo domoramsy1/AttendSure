@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  AttendSure: Geofencing System for Attendance and Loafing Monitoring
+  macOS launchd Native Background Backend Service Example
+  Install:
+    1. Replace /Users/YOUR_USER/AttendSure with your local AttendSure path.
+    2. Copy to ~/Library/LaunchAgents/com.attendsure.backend.plist
+    3. Load with: launchctl load -w ~/Library/LaunchAgents/com.attendsure.backend.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.attendsure.backend</string>
+  <key>WorkingDirectory</key>
+  <string>/Users/YOUR_USER/AttendSure/backend</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOUR_USER/AttendSure/backend/venv/bin/python</string>
+    <string>/Users/YOUR_USER/AttendSure/backend/run_server.py</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USER/AttendSure/backend/logs/launchd_stdout.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USER/AttendSure/backend/logs/launchd_stderr.log</string>
+</dict>
+</plist>

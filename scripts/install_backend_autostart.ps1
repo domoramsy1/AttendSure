@@ -105,7 +105,7 @@ if ($isAdmin) {
         -Trigger $trigger `
         -Principal $principal `
         -Settings $settings `
-        -Description "Runs the AttendSure Django backend (Waitress) silently on port 8000 at Windows startup." `
+        -Description "Runs the AttendSure Django backend (Uvicorn + a2wsgi) silently on port 8000 at Windows startup." `
         -Force | Out-Null
 
     if (Test-Path $ShortcutPath) {
@@ -124,7 +124,7 @@ if ($isAdmin) {
             -Trigger $trigger `
             -Principal $principal `
             -Settings $settings `
-            -Description "Runs the AttendSure Django backend (Waitress) silently on port 8000 when Windows starts." `
+            -Description "Runs the AttendSure Django backend (Uvicorn + a2wsgi) silently on port 8000 when Windows starts." `
             -Force | Out-Null
         $taskRegistered = $true
         if (Test-Path $ShortcutPath) {
@@ -168,12 +168,49 @@ if (-not $NoStart) {
         Write-Warning "Local backend did not answer yet. Check logs at $BackendDir\logs\backend_server.log"
     }
 
-    try {
-        $pubResp = Invoke-RestMethod -Uri "https://attendsure.tailfda8ed.ts.net/api/v1/health/db/" -TimeoutSec 6
-        if ($pubResp.ok -eq $true -or $pubResp.status -eq "CONNECTED") {
-            Write-Host "[PASS] Public HTTPS endpoint is online: https://attendsure.tailfda8ed.ts.net/api/v1/health/db/"
+    $cloudflareUrl = ""
+    $tunnelUrlFile = Join-Path $BackendDir "logs\cloudflare_tunnel_url.txt"
+    if (Test-Path $tunnelUrlFile) {
+        $cloudflareUrl = (Get-Content $tunnelUrlFile -Raw -ErrorAction SilentlyContinue).Trim().TrimEnd("/")
+    }
+    if (-not $cloudflareUrl) {
+        $envFile = Join-Path $BackendDir ".env"
+        if (Test-Path $envFile) {
+            foreach ($line in (Get-Content $envFile -ErrorAction SilentlyContinue)) {
+                if ($line -match '^\s*(?:CLOUDFLARE_TUNNEL_URL|PUBLIC_BASE_URL)\s*=\s*(.+)$') {
+                    $candidate = $Matches[1].Trim().Trim('"').Trim("'").TrimEnd("/")
+                    if ($candidate -match '^https://') {
+                        $cloudflareUrl = $candidate
+                        break
+                    }
+                }
+            }
         }
-    } catch {
-        Write-Warning "Could not reach https://attendsure.tailfda8ed.ts.net/api/v1/health/db/ right now (check Tailscale Funnel)."
+    }
+    if (-not $cloudflareUrl) {
+        $endpointsPath = Join-Path $RootDir "endpoints.json"
+        if (Test-Path $endpointsPath) {
+            try {
+                $ep = Get-Content $endpointsPath -Raw -ErrorAction Stop | ConvertFrom-Json
+                if ($ep.active_tunnel_url -and ($ep.active_tunnel_url -match '^https://')) {
+                    $cloudflareUrl = [string]$ep.active_tunnel_url.TrimEnd("/")
+                }
+            } catch {
+                # Ignore malformed endpoints.json
+            }
+        }
+    }
+
+    if ($cloudflareUrl) {
+        try {
+            $pubResp = Invoke-RestMethod -Uri "$cloudflareUrl/api/v1/health/db/" -TimeoutSec 6
+            if ($pubResp.ok -eq $true -or $pubResp.status -eq "CONNECTED") {
+                Write-Host "[PASS] Cloudflare Tunnel HTTPS endpoint is online: $cloudflareUrl/api/v1/health/db/"
+            }
+        } catch {
+            Write-Warning "Could not reach $cloudflareUrl/api/v1/health/db/ right now (start Cloudflare Tunnel if remote access is needed)."
+        }
+    } else {
+        Write-Host "[INFO] Local LAN mode active (no Cloudflare Tunnel URL configured yet)."
     }
 }

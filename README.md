@@ -1,7 +1,7 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring
 
 > **Every Teacher On Duty. Every Student Accounted For. Pure Software — Zero Extra Devices Required.**  
-> **AttendSure v3** is a pure-software DepEd school attendance, campus GPS geofencing, loafing monitoring, 1080p+ official PVC ID studio, and official school reporting platform built for Philippine public and private schools. It runs natively (zero Docker) across **Windows, macOS, Linux** (Web Browser & Electron Desktop App) and **Android / iOS** (Mobile App & Mobile Browser) over both **Local School Wi-Fi (LAN)** and **Cloudflare Tunnel (HTTPS)** — paired with official DepEd **SF1**, **SF2**, **SF4**, and **CSC Form 48 (DTR)** workflows.
+> **AttendSure** is a pure-software DepEd school attendance, campus GPS geofencing, loafing monitoring, 1080p+ official PVC ID studio, and official school reporting platform built for Philippine public and private schools. It runs natively across **Windows, macOS, and Linux** (Web Browser, Electron Desktop App & Host Server) and **Android / iOS** (Mobile App & Mobile Browser) strictly over **Local School Network (LAN)** and **Cloudflare Tunnel (HTTPS)** — paired with official DepEd **SF1**, **SF2**, **SF4**, and **CSC Form 48 (DTR)** workflows.
 
 ---
 
@@ -11,7 +11,7 @@ Many schools still track student attendance and teacher time records using paper
 
 **AttendSure replaces paper logbooks with a pure-software school platform** that runs on devices teachers already own:
 
-| Everyday School Need | Paper Logbooks & Manual Sheets | AttendSure v3 |
+| Everyday School Need | Paper Logbooks & Manual Sheets | AttendSure |
 |---|---|---|
 | **Extra Equipment Cost** | High printing & manual clerical cost | **\$0 extra devices** (runs on existing teacher laptops, webcams, Windows PCs, and phones) |
 | **Period-by-Period Student Check** | Hard to compare across subjects | **Built-in camera QR scanning** (`jsqr` webcam & `expo-camera` phone back camera) with signed student QR IDs |
@@ -79,9 +79,10 @@ AttendSure/
 │   │   └── reports/             # SF1, SF2, SF4, DTR, Academic Records, Histories, SARDO & Loafing PDFs, Division Export
 │   ├── common/                  # 18 shared security, auth, crypto, GPS, media, RBAC, and Manila-time helpers
 │   ├── config/                  # settings.py, urls.py, legacy_urls.py, wsgi.py, asgi.py, celery.py
-│   ├── run_server.py            # Native Windows/Linux ASGI server launcher (no Docker required)
+│   ├── attendsure_full_data.json # Clean UTF-8 loadable database fixture (7,764 records across 28 models)
+│   ├── run_server.py            # Cross-OS native ASGI server launcher (Windows, macOS & Linux)
 │   └── be.bat                   # Windows native backend quick launcher
-├── web/                         # React 19 + TypeScript + Vite 8 Web Portal & Electron Windows Desktop App
+├── web/                         # React 19 + TypeScript + Vite 8 Web Portal & Cross-OS Electron Desktop App
 │   ├── electron/                # Electron main process, sandboxed print pipeline, preload bridge, dev-runner
 │   └── src/
 │       ├── components/dashboard/# Live Dashboard + SARDO Risk & 1-Click Emergency Roll-Call panel
@@ -99,31 +100,23 @@ AttendSure/
 │       ├── services/            # biometricService (Ed25519), deviceService, telemetryService, backgroundLocation, gpsJumpFilter, offlineQueue
 │       ├── theme/tokens.ts      # Centralized palette & font tokens (Light / Dark / Daylight)
 │       └── utils/permissions.ts # 5-profile Mobile access control matrix
-├── deploy/                      # Native Nginx reverse proxy config + Cloudflare Named Tunnel example
-├── docs/
-│   ├── USER_MANUAL.md                     # Complete step-by-step plain-English staff manual (Web, Desktop & Mobile)
-│   ├── SYSTEM_CALCULATIONS_AND_FORMULAS.md# Every formula & worked example (Haversine GPS, SF1/SF2/SF4, DTR, SARDO, rates)
-│   ├── TERMS_OF_SERVICE.md                # Institutional Terms of Service (Philippine law, DepEd & CSC)
-│   ├── PRIVACY_POLICY.md                  # RA 10173 (Philippine Data Privacy Act of 2012) Privacy Policy
-│   ├── ACCEPTABLE_USE_POLICY.md           # Staff device, camera, GPS, peer-review & document safety rules
-│   ├── DATA_PRIVACY_AND_COMPLIANCE_GUIDE.md # School DPO pack: PIA matrix, printable consent forms & 72h breach runbook
-│   ├── ARCHITECTURE_AND_SECURITY.md       # System topology, 3NF schema, high-speed export cache, RBAC & RA 10173 security
-│   ├── COMPETITION_PITCH_PACK.md          # 10-slide presentation guide, live walkthrough script & Q&A prep
-│   ├── SYSTEM_DIAGRAMS_MANUSCRIPT.md      # 10 capstone manuscript diagrams (Architecture, 3NF ERD, Use Case, DFDs, Flowcharts, Sequence, Topology)
-│   ├── diagrams/                          # Standalone 1080p+/300-DPI PNG & SVG manuscript figure images
-│   ├── pdf/                               # Branded downloadable PDF editions of all system docs
-│   ├── CAPSTONE_DEFENSE_GUIDE.md          # Complete capstone defense handbook, formulas, scripts & 30 Q&As
-│   └── ELITE_DEFENSE_PREP.md              # Socratic, first-principles, stress & live ambush defense prep guide
+├── deploy/                      # Hardened native Nginx (attendsure.app + X-Accel-Redirect), Cloudflare Tunnel, systemd & launchd templates
+├── docs/                        # Complete Markdown system docs, 300-DPI diagrams (docs/diagrams/), and PDFs (docs/pdf/)
+├── docs_pdf/                    # Clean PDF-only download bundle of every latest system document (including README & Setup Guide)
 ├── scripts/
 │   ├── audit_codebase.py        # 8-gate automated codebase, RBAC (184 assertions), UI token, vocabulary & schedule auditor
-│   ├── export_docs_pdf.py       # Branded Chrome-headless Markdown + KaTeX + Mermaid PDF exporter (docs/pdf/)
+│   ├── download_all_files.bat   # Windows 1-click master downloader (all 5 formats + docs PDFs + 300-DPI diagrams)
+│   ├── download_all_files.py    # Cross-OS master downloader with strict semantic version validation
+│   ├── export_docs_pdf.py       # Branded Chrome-headless Markdown + KaTeX + Mermaid PDF exporter
 │   ├── export_diagrams.py       # Standalone 300-DPI manuscript diagram PNG & SVG exporter (docs/diagrams/)
+│   ├── push_and_sync.ps1        # GitHub sync, semantic tag auto-increment & local clean snapshot script
 │   ├── start_cloudflare_tunnel.ps1 # Windows native Cloudflare Tunnel (Quick & Named) launcher
 │   ├── start_cloudflare_tunnel.sh  # macOS & Linux native Cloudflare Tunnel (Quick & Named) launcher
 │   ├── start_all.bat            # Windows native multi-service launcher (Backend + Web + optional Tunnel/Mobile)
 │   ├── start_all.sh             # macOS & Linux native multi-service launcher (Backend + Web + optional Cloudflare Tunnel)
 │   └── database/                # Database check, index optimization, and seeding utilities
-└── start_demo.ps1               # One-command native launcher (Local School Wi-Fi + Cloudflare Tunnel, zero Docker)
+├── TEAMMATE_SETUP_GUIDE.md      # Zero-to-running local replica & remote https://attendsure.app deployment guide
+└── start_demo.ps1               # One-command Windows native launcher (Local School Wi-Fi + Cloudflare Tunnel)
 ```
 
 ---
@@ -182,59 +175,70 @@ AttendSure works simultaneously on **local school networks (zero internet requir
 # Add -SyncMobileEnv to also write the live Cloudflare URL + local LAN IP into mobile\.env:
 .\start_demo.ps1 -SyncMobileEnv
 
-# Option B: Permanent Custom Domain via Cloudflare Named Tunnel (e.g., https://macasandig.attendsure.com.ph)
-.\start_demo.ps1 -Mode cloudflare -TunnelToken "<YOUR_CLOUDFLARE_TUNNEL_TOKEN>" -PublicUrl "https://macasandig.attendsure.com.ph"
+# Option B: Permanent Production Domain via Cloudflare Named Tunnel (https://attendsure.app)
+.\start_demo.ps1 -Mode cloudflare -TunnelToken "<YOUR_CLOUDFLARE_TUNNEL_TOKEN>" -PublicUrl "https://attendsure.app"
 
 # Option C: Local-Only School Wi-Fi / LAN Mode (no internet or tunnel needed)
 .\start_demo.ps1 -Mode local
 ```
 
-- **Standalone Cloudflare Tunnel scripts (Windows, macOS & Linux):**
-  - Windows: `.\scripts\start_cloudflare_tunnel.ps1` (or `scripts\start_tunnel.bat`)
-  - macOS / Linux: `./scripts/start_cloudflare_tunnel.sh --sync-mobile-env` (or `./scripts/start_all.sh --cloudflare`)
-  - All launchers auto-detect the running Web Portal (port `80` / `5173` / `4173`) to tunnel Web + API + Media over one HTTPS domain, or support `--api-only` / `-ApiOnly` for port `8000` only.
+- **Standalone Cloudflare Tunnel & Cross-OS Launchers (Windows, macOS & Linux):**
+  - Windows: `.\start_demo.ps1` / `.\scripts\start_cloudflare_tunnel.ps1` (or `scripts\start_tunnel.bat`)
+  - macOS / Linux: `./scripts/start_all.sh --cloudflare --sync-mobile-env` (or `./scripts/start_cloudflare_tunnel.sh --sync-mobile-env`)
+  - Local-Only School Wi-Fi (zero internet needed): `.\start_demo.ps1 -Mode local` (Windows) or `./scripts/start_all.sh --local` (macOS / Linux)
+  - All launchers auto-detect the running Web Portal (port `80` / `5173` / `4173`) to tunnel Web + API + Media over one HTTPS domain, sync `endpoints.json` and `mobile/.env`, or support `--api-only` / `-ApiOnly` for port `8000` only.
 - **Cross-OS Server Switching (Web, Electron Desktop & Mobile):**
-  - **Web & Desktop (Windows / macOS / Linux):** Click **Server Connection** on the Sign-In screen to switch between any Cloudflare Tunnel HTTPS link (`https://...trycloudflare.com` or custom school domain) and Local School LAN (`http://192.168.x.x:8000`), test live latency, or reset to Auto.
-  - **Mobile (Android, iOS & Mobile Web):** When both `EXPO_PUBLIC_API_BASE_URL` (Cloudflare HTTPS) and `EXPO_PUBLIC_LOCAL_API_URL` (`http://<LAN-IP>:8000`) are configured, AttendSure Mobile automatically races both on startup—using instant local Wi-Fi on campus and switching to Cloudflare HTTPS remotely. iOS includes `NSAllowsLocalNetworking` for seamless campus LAN + remote HTTPS roaming.
+  - **Web & Desktop (Windows / macOS / Linux):** Click **Server Connection** on Sign-In (or **Switch Server** inside **Settings -> Maintenance**) to switch between any Cloudflare Tunnel HTTPS link (`https://...trycloudflare.com` or custom school domain) and Local School LAN (`http://192.168.x.x:8000` or `.local` hostname), test live latency, or reset to Auto.
+  - **Mobile (Android, iOS & Mobile Web):** When both `EXPO_PUBLIC_API_BASE_URL` (Cloudflare HTTPS) and `EXPO_PUBLIC_LOCAL_API_URL` (`http://<LAN-IP>:8000`) are configured, AttendSure Mobile automatically races both on startup—using instant local Wi-Fi on campus and switching to Cloudflare HTTPS remotely. Android uses the local-network config plugin (`mobile/plugins/withLocalNetworkSecurity.js`) and iOS uses `NSAllowsLocalNetworking` for seamless campus LAN + remote HTTPS roaming across both mobile OSes.
 
-### 5. Native School Server Production Deployment (Zero Docker Required)
+### 5. Native School Server Production Deployment (`https://attendsure.app` via Nginx + Cloudflare Tunnel)
 
-AttendSure runs **100% natively without Docker** so schools can deploy cleanly on any existing Windows 10/11 or Linux office computer with lower memory usage, zero container virtualization overhead, and straightforward IT maintenance:
+AttendSure runs natively on Windows 10/11 (and macOS/Linux) using local PostgreSQL 16, Python `backend/venv`, `backend/run_server.py`, Nginx (`deploy/nginx.conf`), and native `cloudflared` with unified single-domain HTTPS routing:
+- `https://attendsure.app/` → React Web Portal (`web/dist/` static build)
+- `https://attendsure.app/api/v1/` → Django REST API (used by Web, Electron Desktop, and Mobile apps)
+- `https://attendsure.app/media/` → Strictly protected media authorized by Django signed URLs / JWT and streamed via Nginx `internal; location /_protected_media/` (`X-Accel-Redirect`, zero public `/media/` alias)
 
 ```powershell
-# 1. Configure backend/.env (set strong SECRET_KEY, PostgreSQL DB_PASSWORD, DEBUG=False)
+# 1. Configure backend/.env (set strong SECRET_KEY, PostgreSQL DB_PASSWORD, DEBUG=False, TRUST_CLOUDFLARE_HEADERS=True)
 Copy-Item backend\.env.example backend\.env
 
-# 2. Prepare PostgreSQL database and static files inside backend/venv
+# 2. Prepare PostgreSQL database, load full dataset fixture (or migrate), and collect static files
 .\backend\venv\Scripts\python.exe backend\manage.py migrate --noinput
+.\backend\venv\Scripts\python.exe backend\manage.py loaddata attendsure_full_data.json
 .\backend\venv\Scripts\python.exe backend\manage.py collectstatic --noinput
 
 # 3. Build the Web Portal production bundle into web/dist/
 Push-Location web; npm run build; Pop-Location
 
-# 4. Run natively (Local School Wi-Fi + Cloudflare Named Tunnel HTTPS):
-.\start_demo.ps1 -Mode cloudflare -TunnelToken "<YOUR_CLOUDFLARE_TUNNEL_TOKEN>" -PublicUrl "https://macasandig.attendsure.com.ph"
+# 4. Run natively (Local School Wi-Fi + Cloudflare Named Tunnel on https://attendsure.app):
+.\start_demo.ps1 -Mode cloudflare -TunnelToken "<YOUR_CLOUDFLARE_TUNNEL_TOKEN>" -PublicUrl "https://attendsure.app"
 
 # Or run local-only on school Wi-Fi (zero internet needed):
 .\start_demo.ps1 -Mode local
 ```
 
-Optional: Place native Nginx ([deploy/nginx.conf](deploy/nginx.conf)) in front of `127.0.0.1:8000` (`backend/run_server.py`) to serve `web/dist/` and `/static/` directly, and see [deploy/cloudflared-config.example.yml](deploy/cloudflared-config.example.yml) for permanent Cloudflare Named Tunnel YAML setup.
+See **[TEAMMATE_SETUP_GUIDE.md](TEAMMATE_SETUP_GUIDE.md)** for complete step-by-step local replica instructions, Cloudflare Dashboard rules, mobile build commands, and verification checks.
+
+Native background service templates for every server OS:
+- **Windows:** `.\scripts\install_backend_autostart.ps1` & `.\scripts\manage_backend_service.ps1`
+- **Linux (`systemd`):** [deploy/attendsure-backend.service.example](deploy/attendsure-backend.service.example)
+- **macOS (`launchd`):** [deploy/com.attendsure.backend.plist.example](deploy/com.attendsure.backend.plist.example)
+- **Hardened Reverse Proxy & Named Tunnel:** [deploy/nginx.conf](deploy/nginx.conf) and [deploy/cloudflared-config.example.yml](deploy/cloudflared-config.example.yml)
 
 ---
 
 ## Verification & Automated Audit
 
-All **223 backend automated tests** (**220** across the 5 core verification apps + **3** in `students`), TypeScript checks across Web and Mobile, production Vite build, and all **8 repository audit gates** pass cleanly:
+All **224 backend automated tests** (**221** across the 5 core verification apps + **3** in `students`), ESLint (`npm run lint -- --quiet`), TypeScript checks across Web and Mobile, production Vite build, and all **8 repository audit gates** pass cleanly:
 
 ```bash
-# 1. Run all Django unit and integration tests (223 passing tests)
+# 1. Run all Django unit and integration tests (224 passing tests)
 cd backend
 python manage.py check
 python manage.py test apps.accounts apps.attendance apps.campus apps.school apps.reports apps.students
 
-# 2. Type-check Web & Mobile and build Web production bundle
-cd ../web && npx tsc --noEmit && npm run build
+# 2. Type-check, lint, and build Web & type-check Mobile
+cd ../web && npx tsc --noEmit && npm run lint -- --quiet && npm run build
 cd ../mobile && npx tsc --noEmit
 
 # 3. Run the 8-gate master codebase auditor (migrations, 20 canonical routes, 184 RBAC checks, dialogs, colors, vocabulary, schedules)
@@ -245,6 +249,9 @@ python scripts/audit_codebase.py
 ---
 
 ## Documentation & Governance Policies
+
+- **[Teammate Setup & Remote Deployment Guide](TEAMMATE_SETUP_GUIDE.md)** — Zero-to-running local replica setup (PostgreSQL + `attendsure_full_data.json` + media assets + demo accounts) and live `https://attendsure.app` Cloudflare Tunnel + Nginx + Mobile build guide.
+- **Download-Ready PDF Bundle (`docs_pdf/` & `docs/pdf/`):** Every system document below (plus `README.pdf` and `TEAMMATE_SETUP_GUIDE.pdf`) is exported in branded A4 PDF format inside `docs_pdf/`.
 
 - **[System Diagrams for Capstone Manuscript](docs/SYSTEM_DIAGRAMS_MANUSCRIPT.md)** — 10 thesis-ready figures (System Architecture, 3NF ERD, Use Case Diagram, DFD Level 0 & Level 1, Student QR & Teacher GPS Flowcharts, Dual-Mode Sequence Diagram, Cross-OS Network Topology, and 1080p PVC ID / Reporting Pipeline) with standalone 300-DPI PNG/SVG images in `docs/diagrams/` and PDF editions in `docs/pdf/`.
 - **[Complete Step-by-Step User Manual](docs/USER_MANUAL.md)** — Detailed plain-English step-by-step staff guide with role checklists, local Wi-Fi & Cloudflare Tunnel setup across all OSes, 1080p Bulk ID downloads, troubleshooting, and glossary (synced with in-app Help on Web, Desktop & Mobile).

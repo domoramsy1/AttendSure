@@ -172,9 +172,12 @@ export const downloadAuthenticatedExport = async (opts: {
             ? 'You do not have permission to download this report.'
             : 'Could not download the report right now. Please try again.'
         );
-        throw new Error(msg);
+        throw new Error(msg, { cause: err });
       }
-      throw new Error(extractApiError(err, 'Could not download the report right now. Please try again.'));
+      throw new Error(
+        extractApiError(err, 'Could not download the report right now. Please try again.'),
+        { cause: err }
+      );
     }
 
     const blob = response.data;
@@ -229,7 +232,9 @@ export const downloadAuthenticatedExport = async (opts: {
         if (e instanceof Error && !/JSON/i.test(e.message)) {
           throw e;
         }
-        throw new Error('The server did not return a valid JSON document. Please try again.');
+        throw new Error('The server did not return a valid JSON document. Please try again.', {
+          cause: e,
+        });
       }
     }
 

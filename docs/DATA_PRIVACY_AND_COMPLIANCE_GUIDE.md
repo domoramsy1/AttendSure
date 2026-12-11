@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Data Privacy, Governance & School Compliance Guide
 
-**Document Version:** 3.0  
+**Document Version:** 1.0.0  
 **Effective Date:** December 11, 2026  
 **Intended Audience:** School Principals, School Data Protection Officers (DPOs), School System Administrators / ICT Coordinators, and Capstone / Institutional Evaluators
 
@@ -12,7 +12,7 @@ This handbook gives deploying Philippine public and private schools a complete, 
 
 ## 1. Philippine Legal & Regulatory Compliance Matrix
 
-| Law / Issuance | Requirement | How AttendSure v3 Complies Technically & Operationally |
+| Law / Issuance | Requirement | How AttendSure Complies Technically & Operationally |
 |---|---|---|
 | **Republic Act No. 10173** *(Data Privacy Act of 2012)* & IRR | Lawful processing, proportionality, data minimization, security safeguards, and data subject rights. | Clean 3NF database collecting only required DepEd/CSC fields; zero raw server-side biometrics; zero off-duty GPS tracking; 5-role access isolation; privacy-coded Division Exports (`?anonymize=1`); permanent `AuditLog`. |
 | **NPC Circular 16-01** *(Security of Personal Data in Government Agencies)* | Organizational, physical, and technical safeguards, access control, encryption in transit, and audit logging. | HTTPS/TLS + strict security headers (`X-Frame-Options: DENY`, `nosniff`, CSP, `no-store`), PBKDF2/Argon2 hashed passwords, 30-min JWT + rotating/blacklisted refresh tokens, immediate cross-device token revocation, 12-hour signed private media URLs via Nginx `X-Accel-Redirect`, and least-privilege native OS service hosting (no Docker required). |
@@ -175,7 +175,7 @@ Under **NPC Circular 16-03**, notification is mandatory within **72 hours** when
 2. **Notify Affected Data Subjects:** Issue a clear plain-English (and Filipino, where appropriate) notice to affected school staff and—where minor learner SF1 records are affected—through the School Registrar/DPO's official school communication channel explaining what happened, what records were affected, what steps the school took, and who to contact for assistance.
 
 ### Phase 5: Recovery & Post-Incident Documentation (Days 3–14)
-1. Patch the root cause (e.g., enforce workstation auto-lock, retrain staff, verify Nginx HTTPS & private `/media/` rules, run `python scripts/audit_codebase.py` — verifying all 8 security/permission gates including 184 Web/Mobile role checks — and confirm all **223 automated backend tests** pass).
+1. Patch the root cause (e.g., enforce workstation auto-lock, retrain staff, verify Nginx `https://attendsure.app` HTTPS & private `/media/` `X-Accel-Redirect` rules with zero public `/media/` alias, run `python scripts/audit_codebase.py` — verifying all 8 security/permission gates including 184 Web/Mobile role checks — and confirm all **224 automated backend tests** pass).
 2. File a complete post-incident summary with the School Principal and DPO and submit any required NPC follow-up report.
 3. Confirm staff can access and download the latest **User Manual, Terms of Service, Privacy Policy, and Acceptable Use Policy** inside both the Web Portal and Mobile App.
 

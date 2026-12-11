@@ -617,8 +617,8 @@ export const ReportViewerShell: React.FC<ReportViewerShellProps> = ({
         ) : hasData ? (
           <div
             style={{
-              width: isPrinting ? '100%' : `${pageWidthInches * zoomScale}in`,
-              maxWidth: '100%',
+              width: isPrinting && !isExportingPdf ? '100%' : isExportingPdf ? `${pageWidthInches}in` : `${pageWidthInches * zoomScale}in`,
+              maxWidth: isExportingPdf ? 'none' : '100%',
               margin: '0 auto',
               display: 'flex',
               flexDirection: 'column',
@@ -627,11 +627,11 @@ export const ReportViewerShell: React.FC<ReportViewerShellProps> = ({
           >
             <div
               style={{
-                transform: isPrinting ? 'none' : `scale(${zoomScale})`,
+                transform: isPrinting || isExportingPdf ? 'none' : `scale(${zoomScale})`,
                 transformOrigin: 'top center',
-                width: isPrinting ? '100%' : `${pageWidthInches}in`,
-                minWidth: isPrinting ? '100%' : `${pageWidthInches}in`,
-                transition: isPrinting ? 'none' : 'transform 0.15s ease-out',
+                width: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
+                minWidth: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
+                transition: isPrinting || isExportingPdf ? 'none' : 'transform 0.15s ease-out',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',

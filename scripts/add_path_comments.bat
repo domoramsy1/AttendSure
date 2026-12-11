@@ -97,9 +97,7 @@ COMMENT_SYNTAX: dict[str, tuple[str, str]] = {
     ".cmd": ("@REM ", ""),
 }
 
-EXACT_FILE_SYNTAX: dict[str, tuple[str, str]] = {
-    "Dockerfile": ("# ", ""),
-}
+EXACT_FILE_SYNTAX: dict[str, tuple[str, str]] = {}
 
 EXACT_DESCRIPTIONS: dict[str, str] = {
     "mobile/index.ts": "AttendSure Mobile - Application Entry Point",
@@ -121,8 +119,6 @@ EXACT_DESCRIPTIONS: dict[str, str] = {
     "backend/config/wsgi.py": "AttendSure Backend - WSGI Server Entry Point",
     "backend/config/asgi.py": "AttendSure Backend - ASGI Server Entry Point",
     "backend/config/celery.py": "AttendSure Backend - Background Task Runner Setup",
-    "docker-compose.yml": "AttendSure Deploy - Docker Compose Services",
-    "Dockerfile": "AttendSure Deploy - Container Build Definition",
     "deploy/nginx.conf": "AttendSure Deploy - Nginx Reverse Proxy Configuration",
     "scripts/audit_codebase.py": "AttendSure Scripts - Automated Quality Gate Auditor",
     "scripts/organize_scripts.bat": "AttendSure Scripts - Script Folder Organizer",
@@ -244,7 +240,7 @@ def detect_project_root(script_path: pathlib.Path, explicit_root: str | None) ->
     if explicit_root:
         return pathlib.Path(explicit_root).resolve()
 
-    markers = ("backend", "web", "mobile", "docker-compose.yml")
+    markers = ("backend", "web", "mobile", "deploy")
     script_dir = script_path.parent.resolve()
 
     for candidate in (script_dir, script_dir.parent, pathlib.Path.cwd().resolve()):
@@ -262,8 +258,6 @@ def get_comment_style(file_path: pathlib.Path) -> tuple[str, str] | None:
     name = file_path.name
     if name in EXACT_FILE_SYNTAX:
         return EXACT_FILE_SYNTAX[name]
-    if name.startswith("Dockerfile."):
-        return ("# ", "")
     if name.endswith((".min.js", ".min.css", ".tsbuildinfo")):
         return None
     return COMMENT_SYNTAX.get(file_path.suffix.lower())
@@ -303,9 +297,6 @@ def is_preserved_preamble_line(line: str, index: int, ext: str, filename: str) -
         return True
     if index in (0, 1) and ext == ".py" and re.match(r"^#.*coding[:=]\s*[-\w.]+", stripped):
         return True
-    if index == 0 and (filename == "Dockerfile" or filename.startswith("Dockerfile.")):
-        if re.match(r"^#\s*(syntax|escape)\s*=", stripped, re.IGNORECASE):
-            return True
     if index == 0 and ext in {".bat", ".cmd"} and re.match(r"^@?echo\s+off\b", stripped, re.IGNORECASE):
         return True
     if index == 0 and ext == ".html" and stripped.lower().startswith("<!doctype"):

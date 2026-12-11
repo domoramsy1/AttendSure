@@ -148,7 +148,9 @@ export const GeofenceTab: React.FC = () => {
       if (mapInstanceRef.current) {
         try {
           mapInstanceRef.current.remove();
-        } catch {}
+        } catch {
+          // Ignore Leaflet cleanup errors on unmount
+        }
         mapInstanceRef.current = null;
         circleInstanceRef.current = null;
         innerCircleInstanceRef.current = null;
@@ -303,7 +305,9 @@ export const GeofenceTab: React.FC = () => {
     if (mapInstanceRef.current && mapInstanceRef.current.getContainer() !== mapContainerRef.current) {
       try {
         mapInstanceRef.current.remove();
-      } catch {}
+      } catch {
+        // Ignore Leaflet teardown errors when switching containers
+      }
       mapInstanceRef.current = null;
       markerInstanceRef.current = null;
       circleInstanceRef.current = null;

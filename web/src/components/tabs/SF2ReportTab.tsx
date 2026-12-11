@@ -555,37 +555,49 @@ export const SF2ReportTab: React.FC<SF2ReportTabProps> = ({
   const schoolHead = reportData?.school_head || globalSchool.principal_name || '';
 
   const renderTableHeader = () => (
-    <thead>
-      <tr>
-        <th rowSpan={2} style={{ width: '2.0%', ...thCell }}>#</th>
-        <th rowSpan={2} style={{ width: '16.5%', ...thCell }}>
-          LEARNER&apos;S NAME<br />
-          <span style={{ fontSize: '4.4pt', fontWeight: 400, fontStyle: 'italic' }}>
-            (Last Name, First Name, Middle Name)
-          </span>
-        </th>
-        <th colSpan={25} style={{ width: '61.25%', ...thCell, fontSize: '4.9pt' }}>
-          (1st row for date, 2nd row for Day: M, T, W, TH, F)
-        </th>
-        <th colSpan={2} style={{ width: '5.5%', ...thCell }}>Total for the<br />Month</th>
-        <th rowSpan={2} style={{ width: '14.75%', ...thCell, fontSize: '4.6pt', lineHeight: 1.12 }}>
-          REMARK/S (If DROPPED OUT, state reason; if TRANSFERRED IN/OUT, write name of School)
-        </th>
-      </tr>
-      <tr>
-        {Array.from({ length: 25 }).map((_, i) => {
-          const day = schoolDays[i];
-          return (
-            <th key={`day-col-${i}`} style={{ width: '2.45%', ...thDateCell }}>
-              <div>{day ? day.dateNumber : ''}</div>
-              <div style={{ fontWeight: 800, fontSize: '4.2pt' }}>{day ? day.dayOfWeek : ''}</div>
-            </th>
-          );
-        })}
-        <th style={{ width: '2.75%', ...thCell, fontSize: '4.5pt' }}>ABSENT</th>
-        <th style={{ width: '2.75%', ...thCell, fontSize: '4.5pt' }}>TARDY</th>
-      </tr>
-    </thead>
+    <>
+      <colgroup>
+        <col style={{ width: '2.0%' }} />
+        <col style={{ width: '16.5%' }} />
+        {Array.from({ length: 25 }).map((_, i) => (
+          <col key={`sf2-col-day-${i}`} style={{ width: '2.45%' }} />
+        ))}
+        <col style={{ width: '2.75%' }} />
+        <col style={{ width: '2.75%' }} />
+        <col style={{ width: '14.75%' }} />
+      </colgroup>
+      <thead>
+        <tr>
+          <th rowSpan={2} style={thCell}>#</th>
+          <th rowSpan={2} style={thCell}>
+            LEARNER&apos;S NAME<br />
+            <span style={{ fontSize: '4.4pt', fontWeight: 400, fontStyle: 'italic' }}>
+              (Last Name, First Name, Middle Name)
+            </span>
+          </th>
+          <th colSpan={25} style={{ ...thCell, fontSize: '4.9pt' }}>
+            (1st row for date, 2nd row for Day: M, T, W, TH, F)
+          </th>
+          <th colSpan={2} style={thCell}>Total for the<br />Month</th>
+          <th rowSpan={2} style={{ ...thCell, fontSize: '4.6pt', lineHeight: 1.12 }}>
+            REMARK/S (If DROPPED OUT, state reason; if TRANSFERRED IN/OUT, write name of School)
+          </th>
+        </tr>
+        <tr>
+          {Array.from({ length: 25 }).map((_, i) => {
+            const day = schoolDays[i];
+            return (
+              <th key={`day-col-${i}`} style={thDateCell}>
+                <div>{day ? day.dateNumber : ''}</div>
+                <div style={{ fontWeight: 800, fontSize: '4.2pt' }}>{day ? day.dayOfWeek : ''}</div>
+              </th>
+            );
+          })}
+          <th style={{ ...thCell, fontSize: '4.5pt' }}>ABSENT</th>
+          <th style={{ ...thCell, fontSize: '4.5pt' }}>TARDY</th>
+        </tr>
+      </thead>
+    </>
   );
 
   const renderSummaryFooter = () => {
@@ -741,7 +753,9 @@ export const SF2ReportTab: React.FC<SF2ReportTabProps> = ({
   const sheetBaseStyle: React.CSSProperties = {
     backgroundColor: pageConfig.pageColor || '#ffffff',
     color: '#000000',
-    width: isPrinting ? '100%' : `${pageWidthInches}in`,
+    width: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
+    minWidth: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
+    maxWidth: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
     minHeight:
       pageConfig.layoutMode === 'pageless'
         ? 'auto'

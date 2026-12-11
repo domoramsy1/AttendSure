@@ -1,4 +1,4 @@
-﻿# AttendSure: Geofencing System for Attendance and Loafing Monitoring
+# AttendSure: Geofencing System for Attendance and Loafing Monitoring
 # Dual-Mode Remote (Cloudflare Tunnel) + Local School Network Launcher (Windows Native)
 # File: D:\AttendSure\start_demo.ps1
 #
@@ -7,12 +7,11 @@
 #   .\start_demo.ps1 -SyncMobileEnv                    # Also updates mobile\.env with the live Cloudflare URL + LAN IP
 #   .\start_demo.ps1 -Mode cloudflare -TunnelToken ... # Permanent Named Cloudflare Tunnel custom domain
 #   .\start_demo.ps1 -Mode local                       # Local PC + School Wi-Fi (LAN) only, zero internet required
-#   .\start_demo.ps1 -Mode tailscale                   # Legacy Tailscale Funnel mode
 #   .\start_demo.ps1 -WithMobile                       # Also launches Expo Mobile dev server
 
 [CmdletBinding()]
 param(
-    [ValidateSet("cloudflare", "local", "tailscale")]
+    [ValidateSet("cloudflare", "local")]
     [string]$Mode = "cloudflare",
     [string]$TunnelToken = "",
     [string]$TunnelConfigPath = "",
@@ -158,7 +157,7 @@ if (-not $WebCheck.Ok) {
     }
 }
 
-# 4. Launch Remote Tunnel Bridge (Cloudflare Tunnel by default, or Tailscale, or skipped in local mode)
+# 4. Launch Remote Tunnel Bridge (Cloudflare Tunnel by default, or skipped in local-only mode)
 $ActiveRemoteOrigin = ""
 if ($Mode -eq "cloudflare") {
     Write-Host ""
@@ -176,6 +175,9 @@ if ($Mode -eq "cloudflare") {
         $tunnelArgs += @("-Token", $ResolvedTunnelToken)
     } elseif ($TunnelConfigPath) {
         $tunnelArgs += @("-ConfigPath", $TunnelConfigPath)
+    }
+    if ($PublicUrl) {
+        $tunnelArgs += @("-PublicUrl", $PublicUrl)
     }
     if ($SyncMobileEnv) {
         $tunnelArgs += "-SyncMobileEnv"
@@ -202,31 +204,27 @@ if ($Mode -eq "cloudflare") {
             Start-Sleep -Seconds 1
         }
     }
-} elseif ($Mode -eq "tailscale") {
-    Write-Host ""
-    Write-Host "[3/4] Publishing Django API (port 8000) via Tailscale Funnel..." -ForegroundColor Cyan
-    $ActiveRemoteOrigin = if ($PublicUrl) { $PublicUrl.TrimEnd("/") } else { "https://attendsure.tailfda8ed.ts.net" }
-    $TailscaleCmd = Get-Command tailscale -ErrorAction SilentlyContinue
-    if (-not $TailscaleCmd) {
-        Write-Host "  [WARN] 'tailscale' command not found in PATH. Public bridge skipped." -ForegroundColor Yellow
-    } else {
-        $prevPref = $ErrorActionPreference
-        $ErrorActionPreference = "Continue"
-        try {
-            & tailscale funnel reset 2>$null | Out-Null
-            & tailscale funnel --bg 8000
-            if ($LASTEXITCODE -eq 0) {
-                & tailscale funnel status
-            } else {
-                Write-Host "  [WARN] Tailscale Funnel could not start (exit $LASTEXITCODE)." -ForegroundColor Yellow
-            }
-        } finally {
-            $ErrorActionPreference = $prevPref
-        }
-    }
 } else {
     Write-Host ""
     Write-Host "[3/4] Local-only mode selected — skipping external internet tunnel." -ForegroundColor Gray
+}
+
+# Keep endpoints.json synchronized with the active Local LAN IP and Cloudflare Tunnel URL
+try {
+    $endpointsPath = Join-Path $ProjectRoot "endpoints.json"
+    $lanList = @("http://127.0.0.1:8000", "http://localhost:8000")
+    if ($LanIp -and $LanIp -ne "127.0.0.1") {
+        $lanList = @("http://${LanIp}:8000") + $lanList
+    }
+    $endpointObj = [ordered]@{
+        active_tunnel_url = if ($ActiveRemoteOrigin) { $ActiveRemoteOrigin } else { "https://attendsure.app" }
+        lan_servers       = $lanList
+        production_domain = if ($PublicUrl) { $PublicUrl.TrimEnd("/") } else { "https://attendsure.app" }
+        tunnel_provider   = "cloudflare"
+    }
+    $endpointObj | ConvertTo-Json -Depth 3 | Set-Content -Path $endpointsPath -Encoding UTF8
+} catch {
+    # Non-fatal if endpoints.json is read-only
 }
 
 if ($WithMobile -and (Test-Path (Join-Path $MobileDir "package.json"))) {

@@ -1,6 +1,6 @@
-# AttendSure: Geofencing System for Attendance and Loafing Monitoring — Web Portal & Windows Desktop App
+# AttendSure: Geofencing System for Attendance and Loafing Monitoring — Web Portal & Cross-OS Desktop App
 
-The **AttendSure Web Portal & Desktop App** is the pure-software browser and Electron Windows desktop application for **AttendSure: Geofencing System for Attendance and Loafing Monitoring**, serving school administrators, principals, department heads, teachers, and homeroom advisers. Built with **React 19.3**, **TypeScript 6.0**, **Vite 8.3**, and **Electron 45.5**, it runs on existing school laptops and desktop computers with built-in webcams — no extra scanner devices required.
+The **AttendSure Web Portal & Desktop App** is the pure-software browser and cross-platform Electron desktop application (**Windows, macOS & Linux**) for **AttendSure: Geofencing System for Attendance and Loafing Monitoring**, serving school administrators, principals, department heads, teachers, and homeroom advisers. Built with **React 19.3**, **TypeScript 6.0**, **Vite 8.3**, and **Electron 45.5**, it runs on existing school laptops and desktop computers with built-in webcams over **Local School Network (LAN)** or **Cloudflare Tunnel (HTTPS)** — no extra scanner devices required.
 
 ---
 
@@ -20,15 +20,17 @@ Open `http://macasandig.attendsure.com.ph/` or `http://localhost:5173/` in your 
 
 | Command | Description |
 |---|---|
-| `npm run dev` | Starts the Vite development server on port `80` (`http://macasandig.attendsure.com.ph/`) and bridges port `5173` (`http://localhost:5173/`), with `/api` and `/media` proxying to `http://127.0.0.1:8000`. Pass `-- --port <port>` (or `wa.bat <port>`) to use any extra port. |
+| `npm run dev` | Starts the Vite development server on port `80` + companion port `5173` on Windows (`http://macasandig.attendsure.com.ph/` and `http://localhost:5173/`), or port `5173` on macOS/Linux (non-privileged), with `/api` and `/media` proxying to `http://127.0.0.1:8000`. |
 | `npm run build` | Runs TypeScript build checks (`tsc -b`) and bundles the production app into `web/dist/`. |
 | `npm run preview` | Serves the production build locally for final verification. |
 | `npx tsc --noEmit` | Runs strict TypeScript typechecking without writing output files. |
 | `npm run lint` | Runs ESLint across the web source tree. |
-| `npm run desktop:dev` | Launches the Vite dev server and Electron Windows desktop app together (`electron/dev-runner.cjs`). |
-| `npm run desktop:preview` | Builds `web/dist/` and previews the packaged Electron desktop window (`app://` protocol). |
-| `npm run desktop:build` | Builds the production Windows NSIS installer (`web/release/AttendSure-Setup-1.0.2.exe`). |
-| `npm run desktop:portable` | Builds the standalone portable Windows executable (`web/release/AttendSure-Portable-1.0.2.exe`). |
+| `npm run desktop:dev` | Launches the Vite dev server and Electron desktop app together on Windows, macOS, or Linux (`electron/dev-runner.cjs`). |
+| `npm run desktop:preview` | Builds `web/dist/` and previews the packaged Electron desktop window (`app://attendsure` protocol). |
+| `npm run desktop:build:current` | Builds the native Electron desktop installer for your current OS (`Windows`, `macOS`, or `Linux`). |
+| `npm run desktop:build:win` | Builds the Windows NSIS installer (`x64` & `arm64`) and Portable `.exe` into `web/release/`. |
+| `npm run desktop:build:mac` | Builds the macOS Apple Silicon (`arm64`) & Intel (`x64`) `.dmg` and `.zip` into `web/release/`. |
+| `npm run desktop:build:linux` | Builds the Linux (`x64` & `arm64`) `.AppImage` and `.deb` packages into `web/release/`. |
 
 ---
 
@@ -46,8 +48,8 @@ VITE_API_TIMEOUT_MS=10000
 ```
 
 When `VITE_API_URL` / `VITE_API_BASE_URL` is omitted (`resolveBaseUrl()` in `src/api/client.ts`):
-- Standard HTTP/HTTPS ports (`80` / `443`) — including **Cloudflare Tunnel** (`https://*.trycloudflare.com` or custom HTTPS school domain), **Nginx**, and the local Vite port-80 proxy (`http://macasandig.attendsure.com.ph/`) — automatically use the **same origin**, eliminating CORS issues and enabling built-in webcam QR scanning remotely over HTTPS.
-- Packaged Electron Desktop windows (`app://`) read `localStorage` (`attendsure_desktop_server_url`) or `VITE_DESKTOP_API_URL` before falling back to the default school HTTPS server, and allow webcam/geolocation on trusted Cloudflare HTTPS, school domains, and local LAN origins.
+- Standard HTTP/HTTPS ports (`80` / `443`) — including the unified production endpoint **`https://attendsure.app/`** (and `https://www.attendsure.app/`), **Cloudflare Quick Tunnel** (`https://*.trycloudflare.com`), **Nginx**, and local Vite port-80 dev (`http://localhost/` or `http://macasandig.attendsure.com.ph/`) — automatically use the **same origin** (`/api/v1/`), eliminating CORS issues and enabling built-in webcam QR scanning remotely over HTTPS.
+- Packaged Electron Desktop windows (`app://attendsure`) read `localStorage` (`attendsure_desktop_server_url`), `VITE_CLOUDFLARE_TUNNEL_URL`, or `VITE_DESKTOP_API_URL` (defaulting to **`https://attendsure.app`** in `web/.env.production`) and allow webcam/geolocation on trusted `https://attendsure.app`, Cloudflare HTTPS, school domains, and local LAN origins.
 - Custom-port local and LAN hosts (`localhost`, `127.0.0.1`, `.local`, `192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`) connect to port `8000` on the same host (and both `npm run dev` and `npm run preview` proxy `/api` and `/media` with forwarded HTTPS/Cloudflare headers).
 
 > **Camera Note:** Browser webcam access (`navigator.mediaDevices.getUserMedia`) requires a secure context (`https://`, `http://localhost`, or the Electron desktop app).

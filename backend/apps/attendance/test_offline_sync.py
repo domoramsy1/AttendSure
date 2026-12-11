@@ -7,7 +7,7 @@ Automated tests verifying:
 2. Resending the exact same client_event_id creates only 1 ClassAttendance row and returns already_synced.
 3. Unauthorized teachers cannot sync scans for unassigned class lists, and non-teaching staff are blocked.
 4. Malformed timestamps, tampered QR codes, invalid UUIDs, and wrong periods reject cleanly without crashing the batch.
-5. /api/v1/health/db/ accepts the Tailscale Funnel host and reports live DB status.
+5. /api/v1/health/db/ accepts Cloudflare Tunnel hosts and reports live DB status.
 """
 
 from datetime import date, datetime, time, timedelta
@@ -424,9 +424,10 @@ class OfflineQrSyncEndpointTests(APITestCase):
         daily = DailyAttendance.objects.get(enrollment=self.enrollment_a1, attendance_date=target_day)
         self.assertEqual(daily.status, "LATE")
 
-    def test_health_db_endpoint_accepts_tailscale_host(self):
-        resp = self.client.get("/api/v1/health/db/", HTTP_HOST="attendsure.tailfda8ed.ts.net")
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertTrue(data["ok"])
-        self.assertEqual(data["database"], "CONNECTED")
+    def test_health_db_endpoint_accepts_cloudflare_tunnel_hosts(self):
+        for host in ("macasandig.attendsure.com.ph", "school-campus.trycloudflare.com"):
+            resp = self.client.get("/api/v1/health/db/", HTTP_HOST=host)
+            self.assertEqual(resp.status_code, 200, host)
+            data = resp.json()
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["database"], "CONNECTED")

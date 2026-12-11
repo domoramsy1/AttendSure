@@ -1,0 +1,26 @@
+# AttendSure: Geofencing System for Attendance and Loafing Monitoring
+# Linux systemd Native Backend Service Example
+# Install:
+#   sudo cp deploy/attendsure-backend.service.example /etc/systemd/system/attendsure-backend.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now attendsure-backend
+
+[Unit]
+Description=AttendSure Django Backend Server (Uvicorn + a2wsgi)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=attendsure
+Group=attendsure
+WorkingDirectory=/opt/attendsure/backend
+EnvironmentFile=/opt/attendsure/backend/.env
+ExecStart=/opt/attendsure/backend/venv/bin/python /opt/attendsure/backend/run_server.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,29 +1,40 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring
-# Permanent Cloudflare Named Tunnel Configuration Example (Native Non-Docker)
-# File: D:\AttendSure\deploy\cloudflared-config.example.yml
+# Permanent Cloudflare Named Tunnel Configuration Example (Windows, macOS & Linux)
+# File: deploy/cloudflared-config.example.yml
 #
-# HOW TO USE (Option A - Cloudflare Dashboard Token, recommended):
+# HOW TO USE (Option A - Cloudflare Dashboard Token, recommended on Windows/macOS/Linux):
 #   1. Open Cloudflare Zero Trust -> Networks -> Tunnels -> Create a tunnel (Cloudflared).
-#   2. Add a Public Hostname:
-#        Domain: macasandig.attendsure.com.ph   (or your school domain)
-#        Service Type: HTTP
-#        URL: 127.0.0.1:80   (local Vite / Nginx unified Web + API + Media proxy)
-#   3. Copy the tunnel token and run natively on Windows (no Docker needed):
-#        .\start_demo.ps1 -Mode cloudflare -TunnelToken "<YOUR_TOKEN>" -PublicUrl "https://macasandig.attendsure.com.ph"
+#   2. Add two Public Hostnames pointing to your local Nginx / Web Portal:
+#        Hostname 1 : attendsure.app        -> Service: HTTP -> URL: 127.0.0.1:80
+#        Hostname 2 : www.attendsure.app    -> Service: HTTP -> URL: 127.0.0.1:80
+#      (Or 127.0.0.1:5173 when running Vite dev proxy on macOS/Linux without Nginx.)
+#   3. Copy the tunnel token and run natively:
+#        Windows    : .\start_demo.ps1 -Mode cloudflare -TunnelToken "<YOUR_TOKEN>" -PublicUrl "https://attendsure.app"
+#        macOS/Linux: ./scripts/start_all.sh --cloudflare --token "<YOUR_TOKEN>" --public-url "https://attendsure.app"
 #
 # HOW TO USE (Option B - Locally Managed YAML Config):
 #   1. cloudflared tunnel login
-#   2. cloudflared tunnel create attendsure-school
-#   3. cloudflared tunnel route dns attendsure-school macasandig.attendsure.com.ph
-#   4. Copy this file to %USERPROFILE%\.cloudflared\config.yml, replace the placeholders below,
-#      and run: .\scripts\start_cloudflare_tunnel.ps1 -ConfigPath "$env:USERPROFILE\.cloudflared\config.yml"
+#   2. cloudflared tunnel create attendsure-prod
+#   3. cloudflared tunnel route dns attendsure-prod attendsure.app
+#      cloudflared tunnel route dns attendsure-prod www.attendsure.app
+#   4. Copy this file to %USERPROFILE%\.cloudflared\config.yml (Windows) or ~/.cloudflared/config.yml (macOS/Linux),
+#      replace the placeholders below, and run:
+#        Windows    : .\scripts\start_cloudflare_tunnel.ps1 -ConfigPath "$env:USERPROFILE\.cloudflared\config.yml" -PublicUrl "https://attendsure.app"
+#        macOS/Linux: ./scripts/start_cloudflare_tunnel.sh --config "$HOME/.cloudflared/config.yml" --public-url "https://attendsure.app"
 
 tunnel: REPLACE_WITH_YOUR_TUNNEL_UUID
-credentials-file: C:\Users\REPLACE_WITH_USERNAME\.cloudflared\REPLACE_WITH_YOUR_TUNNEL_UUID.json
+# Windows example    : C:\Users\YOUR_USER\.cloudflared\REPLACE_WITH_YOUR_TUNNEL_UUID.json
+# Linux/macOS example: /home/YOUR_USER/.cloudflared/REPLACE_WITH_YOUR_TUNNEL_UUID.json
+credentials-file: C:\Users\YOUR_USER\.cloudflared\REPLACE_WITH_YOUR_TUNNEL_UUID.json
 
 ingress:
-  # Route Web Portal, /api/v1/, and /media/ through one unified local web server (port 80)
-  - hostname: macasandig.attendsure.com.ph
+  # Single-domain HTTPS routing: Web Portal (/), Django REST API (/api/v1/), and signed Media (/media/)
+  - hostname: attendsure.app
+    service: http://127.0.0.1:80
+    originRequest:
+      noTLSVerify: true
+      connectTimeout: 15s
+  - hostname: www.attendsure.app
     service: http://127.0.0.1:80
     originRequest:
       noTLSVerify: true

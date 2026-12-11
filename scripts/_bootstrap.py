@@ -21,11 +21,22 @@ EXPORTS_DIR = SCRIPTS_DIR / "exports"
 
 
 def get_venv_python() -> Path | None:
-    candidates = [
-        BACKEND_DIR / "venv" / "Scripts" / "python.exe",
-        BACKEND_DIR / ".venv" / "Scripts" / "python.exe",
-        PROJECT_ROOT / "venv" / "Scripts" / "python.exe",
-    ]
+    if os.name == "nt":
+        candidates = [
+            BACKEND_DIR / "venv" / "Scripts" / "python.exe",
+            BACKEND_DIR / ".venv" / "Scripts" / "python.exe",
+            PROJECT_ROOT / "venv" / "Scripts" / "python.exe",
+            PROJECT_ROOT / ".venv" / "Scripts" / "python.exe",
+        ]
+    else:
+        candidates = [
+            BACKEND_DIR / "venv" / "bin" / "python",
+            BACKEND_DIR / "venv" / "bin" / "python3",
+            BACKEND_DIR / ".venv" / "bin" / "python",
+            BACKEND_DIR / ".venv" / "bin" / "python3",
+            PROJECT_ROOT / "venv" / "bin" / "python",
+            PROJECT_ROOT / ".venv" / "bin" / "python",
+        ]
     for path in candidates:
         if path.is_file():
             return path

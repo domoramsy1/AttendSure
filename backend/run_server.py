@@ -1,4 +1,4 @@
-# AttendSure Backend - Background Windows Production Server Runner (Uvicorn + a2wsgi)
+# AttendSure Backend - Cross-OS Native Production Server Runner (Windows, macOS, Linux — Uvicorn + a2wsgi)
 # File: D:\AttendSure\backend\run_server.py
 
 import atexit

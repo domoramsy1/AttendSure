@@ -121,11 +121,48 @@ function Show-BackendStatus {
         Write-Host "Local Health (8000) : OFFLINE"
     }
 
-    try {
-        $pub = Invoke-RestMethod -Uri "https://attendsure.tailfda8ed.ts.net/api/v1/health/db/" -TimeoutSec 6
-        Write-Host "HTTPS Tailscale URL : ONLINE (DB latency $($pub.latency_ms) ms)"
-    } catch {
-        Write-Host "HTTPS Tailscale URL : OFFLINE"
+    $cloudflareUrl = ""
+    $tunnelUrlFile = Join-Path $BackendDir "logs\cloudflare_tunnel_url.txt"
+    if (Test-Path $tunnelUrlFile) {
+        $cloudflareUrl = (Get-Content $tunnelUrlFile -Raw -ErrorAction SilentlyContinue).Trim().TrimEnd("/")
+    }
+    if (-not $cloudflareUrl) {
+        $envFile = Join-Path $BackendDir ".env"
+        if (Test-Path $envFile) {
+            foreach ($line in (Get-Content $envFile -ErrorAction SilentlyContinue)) {
+                if ($line -match '^\s*(?:CLOUDFLARE_TUNNEL_URL|PUBLIC_BASE_URL)\s*=\s*(.+)$') {
+                    $candidate = $Matches[1].Trim().Trim('"').Trim("'").TrimEnd("/")
+                    if ($candidate -match '^https://') {
+                        $cloudflareUrl = $candidate
+                        break
+                    }
+                }
+            }
+        }
+    }
+    if (-not $cloudflareUrl) {
+        $endpointsPath = Join-Path $RootDir "endpoints.json"
+        if (Test-Path $endpointsPath) {
+            try {
+                $ep = Get-Content $endpointsPath -Raw -ErrorAction Stop | ConvertFrom-Json
+                if ($ep.active_tunnel_url -and ($ep.active_tunnel_url -match '^https://')) {
+                    $cloudflareUrl = [string]$ep.active_tunnel_url.TrimEnd("/")
+                }
+            } catch {
+                # Ignore
+            }
+        }
+    }
+
+    if ($cloudflareUrl) {
+        try {
+            $pub = Invoke-RestMethod -Uri "$cloudflareUrl/api/v1/health/db/" -TimeoutSec 6
+            Write-Host "Cloudflare HTTPS    : ONLINE ($cloudflareUrl, DB latency $($pub.latency_ms) ms)"
+        } catch {
+            Write-Host "Cloudflare HTTPS    : OFFLINE ($cloudflareUrl)"
+        }
+    } else {
+        Write-Host "Cloudflare HTTPS    : Not active (Local LAN mode)"
     }
 }
 

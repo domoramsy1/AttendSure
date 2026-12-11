@@ -9,16 +9,22 @@
       "android": {
         "buildType": "apk"
       },
+      "ios": {
+        "simulator": false
+      },
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.tailfda8ed.ts.net"
+        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1"
       }
     },
     "production": {
       "android": {
         "buildType": "apk"
       },
+      "ios": {
+        "simulator": false
+      },
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.tailfda8ed.ts.net"
+        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1"
       }
     }
   }

@@ -2,7 +2,7 @@
 
 **Official System Title:** `AttendSure: Geofencing System for Attendance and Loafing Monitoring` (short name: `AttendSure`; official subtitle: `Geofencing System for Attendance and Loafing Monitoring`). Always use this exact title and subtitle across branding, metadata, documentation, and UI headers.
 
-AttendSure v3 is a pure-software DepEd school attendance, campus GPS monitoring, and school reporting platform made of three apps:
+AttendSure is a pure-software DepEd school attendance, campus GPS monitoring, and school reporting platform made of three apps:
 - `backend/` — Django 6.1.1 + DRF + PostgreSQL 16 + Redis + Celery (apps: `accounts`, `school`, `students`, `attendance`, `campus`, `reports`; shared helpers in `common/`).
 - `web/` — React 19 + Vite 8 + TypeScript (`web/src/api/client.ts`, `web/src/theme/tokens.ts`, `web/src/utils/permissions.ts`).
 - `mobile/` — Expo SDK 58 + React Native 0.88 + TypeScript + React Navigation (`AppNavigator.tsx`, `MainTabNavigator.tsx`; not Expo Router).

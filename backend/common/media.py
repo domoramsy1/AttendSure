@@ -118,8 +118,15 @@ def save_base64_logo_to_disk(raw_value: str) -> str | None:
 def _ensure_https_for_tunnel_host(url: str | None) -> str | None:
     if not url:
         return None
-    if url.startswith("http://") and (".ts.net/" in url or ".trycloudflare.com/" in url):
-        return "https://" + url[len("http://") :]
+    if url.startswith("http://"):
+        lower = url.lower()
+        if (
+            ".trycloudflare.com/" in lower
+            or lower.startswith("http://attendsure.app/")
+            or lower.startswith("http://www.attendsure.app/")
+            or ".attendsure.app/" in lower
+        ):
+            return "https://" + url[len("http://") :]
     return url
 
 

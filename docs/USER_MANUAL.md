@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Complete Step-by-Step User Manual
 
-**Document Version:** 3.2  
+**Document Version:** 1.0.0  
 **Effective Date:** December 11, 2026  
 **Works On:** Web Browser (Windows, macOS, Linux, Android, iOS), Desktop App (Windows `.exe`, macOS `.dmg`, Linux `.AppImage`/`.deb`), and Mobile App (Android & iOS)  
 **Clock Standard:** Philippine Standard Time (`Asia/Manila`, 12-hour AM/PM)
@@ -64,21 +64,21 @@ AttendSure works both **inside the school (even without internet)** and **remote
 ### Option A: Opening AttendSure on a Laptop or Desktop Computer
 | Where You Are | Address to Open in Your Browser | Notes |
 |---|---|---|
-| **On the School Server PC itself** | `http://macasandig.attendsure.com.ph/` or `http://localhost:5173/` | Works offline with zero internet. Webcam works right away. |
+| **On the School Server PC itself** | `http://localhost:5173/` or `http://localhost/` (or `http://macasandig.attendsure.com.ph/`) | Works offline with zero internet. Webcam works right away. |
 | **On Another Laptop Connected to School Wi-Fi (Local Network)** | `http://<School-PC-IP>/` (for example, `http://192.168.100.9/`) | Fast local connection on campus Wi-Fi, even if internet drops. |
-| **From Home, Mobile Data, or Anywhere Outside School (Remote)** | Your school's **Cloudflare Tunnel HTTPS link** (for example, `https://your-school.trycloudflare.com` or `https://macasandig.attendsure.com.ph`) | Safe encrypted `https://` connection. Webcam QR scanning and GPS work cleanly from any location. |
+| **From Home, Mobile Data, or Anywhere Outside School (Remote)** | **`https://attendsure.app`** (or a live Cloudflare Quick Tunnel link such as `https://your-school.trycloudflare.com`) | Safe encrypted `https://` connection. Webcam QR scanning and GPS work cleanly from any location. |
 
 > **Camera Reminder:** Web browsers only allow webcam access on `https://` links (like Cloudflare Tunnel), `http://localhost`, or inside the AttendSure Desktop App (Windows, macOS, and Linux).
 
 **Step-by-Step: Switching Server Address on Web or Desktop App (Windows, macOS, Linux)**
 1. Open the AttendSure Sign-In screen on your browser or Electron Desktop App.
 2. Click the **Server Connection** button at the bottom of the Sign-In card.
-3. Choose **School Domain (Cloudflare HTTPS)**, paste a live **Cloudflare Quick Tunnel** (`https://...trycloudflare.com`), or type your **Local School Wi-Fi** server address (`http://192.168.x.x:8000`).
+3. Choose **Remote HTTPS (`attendsure.app`)**, paste a live **Cloudflare Quick Tunnel** (`https://...trycloudflare.com`), or type your **Local School Wi-Fi** server address (`http://192.168.x.x:8000`).
 4. Click **Test Connection** to verify response time in milliseconds, then click **Save & Apply** (or **Reset to Auto** to let the browser follow its own address automatically).
 
 **Starting the School Host Server & Cloudflare Tunnel (Zero Docker — All Host OSes):**
-- **Windows Host:** Run `.\start_demo.ps1` (unified Local LAN + Cloudflare Quick Tunnel) or `.\start_demo.ps1 -Mode cloudflare -TunnelToken "<TOKEN>"` for a permanent school domain.
-- **macOS / Linux Host:** Run `./scripts/start_all.sh --cloudflare` (or `./scripts/start_cloudflare_tunnel.sh --sync-mobile-env` alongside the backend/web services).
+- **Windows Host:** Run `.\start_demo.ps1 -Mode cloudflare -TunnelToken "<TOKEN>" -PublicUrl "https://attendsure.app"` (permanent domain) or `.\start_demo.ps1` (Quick Tunnel).
+- **macOS / Linux Host:** Run `./scripts/start_all.sh --cloudflare --token "<TOKEN>" --public-url "https://attendsure.app"` (or `./scripts/start_cloudflare_tunnel.sh --sync-mobile-env` alongside the backend/web services).
 
 ### Option B: Connecting & Switching Server Address on the Mobile App
 AttendSure Mobile can connect to **both** your school Wi-Fi server and your remote Cloudflare Tunnel HTTPS link automatically:
@@ -89,7 +89,7 @@ AttendSure Mobile can connect to **both** your school Wi-Fi server and your remo
 2. On the **Sign In** screen (or inside **Account → Settings**), tap the **Server Address** button (gear/server icon).
 3. You have three quick choices:
    - **Tap a Quick Preset Pill (if shown):** Tap **Remote (HTTPS)** for your Cloudflare Tunnel link or **School Wi-Fi (LAN)** for your campus Wi-Fi server.
-   - **Type a New Address:** Paste your school's Cloudflare Tunnel link (for example, `https://your-school.trycloudflare.com` or `https://macasandig.attendsure.com.ph`) or your school Wi-Fi IP (for example, `http://192.168.100.9:8000`).
+   - **Type a New Address:** Paste your school's remote HTTPS link (`https://attendsure.app` or a `https://...trycloudflare.com` tunnel) or your school Wi-Fi IP (for example, `http://192.168.100.9:8000`).
      - *Security Rule:* Remote internet links **must** start with `https://`. Plain `http://` is allowed only for private school Wi-Fi addresses (`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`, or `localhost`).
    - **Restore Auto-Switching:** Tap **Reset Default** to let AttendSure automatically switch between School Wi-Fi and Remote HTTPS again.
 4. Tap **Save & Apply**. AttendSure tests the connection right away and shows **"Connected & Saved"** with the response time in milliseconds.

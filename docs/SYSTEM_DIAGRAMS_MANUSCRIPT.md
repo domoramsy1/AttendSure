@@ -1,7 +1,7 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — System Diagrams for Capstone Manuscript
 
 **Official System Title:** `AttendSure: Geofencing System for Attendance and Loafing Monitoring`
-**Document Version:** 3.2  |  **Last Updated:** December 11, 2026
+**Document Version:** 1.0.0  |  **Last Updated:** December 11, 2026
 **Purpose:** Publication-ready technical diagrams (System Architecture, 3NF ERD, Use Case Diagram, Context & Level-1 DFDs, Core System Flowcharts, Sequence Diagram, Cross-OS Network Deployment, and 1080p PVC ID / DepEd Reporting Pipeline) ready for direct insertion into the Capstone Manuscript and Defense Slide Deck.
 
 > **Manuscript Usage Tip:** Every diagram below is provided in two ready-to-use formats:
@@ -578,14 +578,14 @@ sequenceDiagram
 
 ## Figure 9 — Cross-Platform Deployment & Network Topology (Zero Docker)
 
-**Description for Manuscript:** AttendSure deploys natively on standard school hardware without Docker, eliminating container overhead while maintaining full OS portability. The school server (Windows, macOS, or Linux) initiates an outbound-only Cloudflare Tunnel connection, allowing secure HTTPS access from any device OS without static public IPs or router port forwarding.
+**Description for Manuscript:** AttendSure deploys natively on standard school hardware without Docker, eliminating container overhead while maintaining full OS portability. The school server (Windows, macOS, or Linux) runs Nginx (`deploy/nginx.conf`, serving `/` static React build, `/api/v1/` Django API, and Django-authorized `/media/` via `internal; /_protected_media/` `X-Accel-Redirect`) behind an outbound-only Cloudflare Tunnel (`https://attendsure.app`), allowing secure HTTPS access from any device OS without static public IPs or router port forwarding.
 
 ```mermaid
 flowchart TB
     subgraph CAMPUS["On-Premise School Network — Zero Docker"]
         subgraph HOST["School Host Server (Windows · macOS · Linux)"]
             DJ["Django 6.1 API (:8000)\n+ Celery Worker & Beat"]
-            WEB["React 19 Web Proxy (:80 / :5173)"]
+            WEB["Nginx Reverse Proxy (:80)\n/ -> web/dist · /api/v1/ -> Django\n/media/ -> Django + X-Accel-Redirect"]
             PGDB[("PostgreSQL 16 (:5432)")]
             RDB[("Redis (:6379)")]
             CFDAEMON["Native cloudflared\nOutbound HTTPS Tunnel"]
@@ -605,8 +605,8 @@ flowchart TB
         ROUTER --> DJ
     end
 
-    subgraph CLOUD["Cloudflare Global Edge"]
-        EDGE["Cloudflare Zero-Trust Edge\nAutomatic TLS 1.3 Certificate\nDDoS & Edge Protection"]
+    subgraph CLOUD["Cloudflare Global Edge — attendsure.app"]
+        EDGE["Cloudflare Zero-Trust Edge\nDomain: attendsure.app + www\nAutomatic TLS 1.3 · Bypass Cache /api/*"]
     end
 
     subgraph REMOTE["Remote Authorized Staff (Home / Official Field Work)"]

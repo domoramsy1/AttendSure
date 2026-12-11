@@ -321,7 +321,7 @@ def get_system_status() -> dict:
 
         return {
             "architecture": "PURE_SOFTWARE",
-            "deployment_mode": "NATIVE_NON_DOCKER",
+            "deployment_mode": "NATIVE_LOCAL_AND_CLOUDFLARE",
             "status": "ONLINE",
             "server_time_12h": format_time_12h(now, include_seconds=True),
             "active_scanners_today": active_scanners_today,

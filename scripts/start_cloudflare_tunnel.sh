@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring
-# Cross-Platform Cloudflare Tunnel Launcher (macOS & Linux — Zero Docker)
-# File: D:\AttendSure\scripts\start_cloudflare_tunnel.sh
+# Cross-Platform Cloudflare Tunnel Launcher (macOS & Linux — Local LAN + Cloudflare HTTPS)
+# File: scripts/start_cloudflare_tunnel.sh
 #
 # Usage:
 #   ./scripts/start_cloudflare_tunnel.sh                           # Zero-account Quick Tunnel
 #   ./scripts/start_cloudflare_tunnel.sh --sync-mobile-env         # Quick Tunnel + sync mobile/.env
-#   ./scripts/start_cloudflare_tunnel.sh --token "<CF_TOKEN>"      # Permanent Named Tunnel (Dashboard Token)
+#   ./scripts/start_cloudflare_tunnel.sh --token "<CF_TOKEN>" --public-url "https://attendsure.app"
 #   ./scripts/start_cloudflare_tunnel.sh --config ~/.cloudflared/config.yml
 
 set -euo pipefail
@@ -24,6 +24,7 @@ TARGET_URL=""
 API_ONLY=0
 TOKEN="${CLOUDFLARE_TUNNEL_TOKEN:-}"
 CONFIG_PATH=""
+PUBLIC_URL=""
 SYNC_MOBILE_ENV=0
 
 while [[ $# -gt 0 ]]; do
@@ -32,6 +33,7 @@ while [[ $# -gt 0 ]]; do
     --api-only) API_ONLY=1; shift ;;
     --token) TOKEN="$2"; shift 2 ;;
     --config) CONFIG_PATH="$2"; shift 2 ;;
+    --public-url) PUBLIC_URL="$2"; shift 2 ;;
     --sync-mobile-env) SYNC_MOBILE_ENV=1; shift ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
   esac
@@ -45,14 +47,23 @@ if ! command -v cloudflared >/dev/null 2>&1; then
 fi
 
 detect_lan_ip() {
+  local detected=""
   if command -v ip >/dev/null 2>&1; then
-    ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' && return
+    detected="$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)"
   fi
-  if command -v ipconfig >/dev/null 2>&1; then
-    ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true
-    return
+  if [[ -z "$detected" ]] && command -v hostname >/dev/null 2>&1; then
+    detected="$(hostname -I 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i ~ /^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/) {print $i; exit}}' || true)"
   fi
-  echo "127.0.0.1"
+  if [[ -z "$detected" ]] && command -v ipconfig >/dev/null 2>&1; then
+    for iface in en0 en1 en2 en3; do
+      detected="$(ipconfig getifaddr "$iface" 2>/dev/null || true)"
+      [[ -n "$detected" ]] && break
+    done
+  fi
+  if [[ -z "$detected" ]] && command -v python3 >/dev/null 2>&1; then
+    detected="$(python3 -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0]); s.close()' 2>/dev/null || true)"
+  fi
+  echo "${detected:-127.0.0.1}"
 }
 
 port_open() {
@@ -62,6 +73,46 @@ port_open() {
     return $?
   fi
   (echo >"/dev/tcp/127.0.0.1/$port") >/dev/null 2>&1
+}
+
+sync_mobile_env() {
+  local remote_url="$1"
+  local lan_ip="$2"
+  local mobile_env="$PROJECT_ROOT/mobile/.env"
+  touch "$mobile_env"
+  grep -vE '^(EXPO_PUBLIC_API_BASE_URL|EXPO_PUBLIC_LOCAL_API_URL)=' "$mobile_env" >"${mobile_env}.tmp" || true
+  {
+    echo "EXPO_PUBLIC_API_BASE_URL=$remote_url"
+    echo "EXPO_PUBLIC_LOCAL_API_URL=http://${lan_ip}:8000"
+  } >>"${mobile_env}.tmp"
+  mv "${mobile_env}.tmp" "$mobile_env"
+  echo "  [SYNC] Updated mobile/.env with Remote ($remote_url) and Local (http://${lan_ip}:8000)"
+}
+
+sync_endpoints_json() {
+  local remote_url="$1"
+  local lan_ip="$2"
+  local prod_domain="${3:-https://attendsure.app}"
+  local py_bin
+  py_bin="$(command -v python3 || command -v python || true)"
+  if [[ -n "$py_bin" ]]; then
+    "$py_bin" - "$PROJECT_ROOT/endpoints.json" "$remote_url" "$lan_ip" "$prod_domain" <<'PY'
+import json, sys
+path, remote_url, lan_ip, prod_domain = sys.argv[1:5]
+lan_servers = ["http://127.0.0.1:8000", "http://localhost:8000"]
+if lan_ip and lan_ip != "127.0.0.1":
+    lan_servers.insert(0, f"http://{lan_ip}:8000")
+payload = {
+    "active_tunnel_url": remote_url,
+    "lan_servers": lan_servers,
+    "production_domain": prod_domain,
+    "tunnel_provider": "cloudflare",
+}
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(payload, fh, indent=2)
+    fh.write("\n")
+PY
+  fi
 }
 
 LAN_IP="$(detect_lan_ip)"
@@ -77,6 +128,14 @@ echo "===================================================================="
 
 if [[ -n "$TOKEN" ]]; then
   echo "  Tunnel Mode : Permanent Named Tunnel (Dashboard Token)"
+  if [[ -n "$PUBLIC_URL" ]]; then
+    CLEAN_PUB="${PUBLIC_URL%/}"
+    printf '%s\n' "$CLEAN_PUB" >"$URL_FILE"
+    sync_endpoints_json "$CLEAN_PUB" "$LAN_IP" "$CLEAN_PUB"
+    if [[ "$SYNC_MOBILE_ENV" -eq 1 ]]; then
+      sync_mobile_env "$CLEAN_PUB" "$LAN_IP"
+    fi
+  fi
   exec cloudflared tunnel --no-autoupdate run --token "$TOKEN"
 fi
 
@@ -86,6 +145,14 @@ if [[ -n "$CONFIG_PATH" ]]; then
     exit 1
   fi
   echo "  Tunnel Mode : Permanent Named Tunnel ($CONFIG_PATH)"
+  if [[ -n "$PUBLIC_URL" ]]; then
+    CLEAN_PUB="${PUBLIC_URL%/}"
+    printf '%s\n' "$CLEAN_PUB" >"$URL_FILE"
+    sync_endpoints_json "$CLEAN_PUB" "$LAN_IP" "$CLEAN_PUB"
+    if [[ "$SYNC_MOBILE_ENV" -eq 1 ]]; then
+      sync_mobile_env "$CLEAN_PUB" "$LAN_IP"
+    fi
+  fi
   exec cloudflared tunnel --no-autoupdate --config "$CONFIG_PATH" run
 fi
 
@@ -130,17 +197,10 @@ if [[ -z "$DETECTED_URL" ]]; then
 fi
 
 printf '%s\n' "$DETECTED_URL" >"$URL_FILE"
+sync_endpoints_json "$DETECTED_URL" "$LAN_IP"
 
 if [[ "$SYNC_MOBILE_ENV" -eq 1 ]]; then
-  MOBILE_ENV="$PROJECT_ROOT/mobile/.env"
-  touch "$MOBILE_ENV"
-  grep -vE '^(EXPO_PUBLIC_API_BASE_URL|EXPO_PUBLIC_LOCAL_API_URL)=' "$MOBILE_ENV" >"${MOBILE_ENV}.tmp" || true
-  {
-    echo "EXPO_PUBLIC_API_BASE_URL=$DETECTED_URL"
-    echo "EXPO_PUBLIC_LOCAL_API_URL=http://${LAN_IP}:8000"
-  } >>"${MOBILE_ENV}.tmp"
-  mv "${MOBILE_ENV}.tmp" "$MOBILE_ENV"
-  echo "  [SYNC] Updated mobile/.env with Remote ($DETECTED_URL) and Local (http://${LAN_IP}:8000)"
+  sync_mobile_env "$DETECTED_URL" "$LAN_IP"
 fi
 
 echo ""

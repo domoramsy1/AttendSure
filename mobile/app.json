@@ -52,6 +52,7 @@
       "bundler": "metro"
     },
     "plugins": [
+      "./plugins/withLocalNetworkSecurity",
       "expo-local-authentication",
       [
         "expo-image-picker",

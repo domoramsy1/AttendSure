@@ -9,7 +9,7 @@ export const SERVER_URL_STORAGE_KEY = 'attendsure_server_base_url';
 const CUSTOM_SERVER_URL_KEY = 'attendsure_custom_server_url';
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
-export const PRODUCTION_SERVER_URL = 'https://macasandig.attendsure.com.ph';
+export const PRODUCTION_SERVER_URL = 'https://attendsure.app';
 
 const DANGEROUS_SCHEME_RE = /^(javascript|data|file|vbscript|blob|about):/i;
 const ANY_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
@@ -105,7 +105,7 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
  * Validates a school server address for both remote Cloudflare Tunnel (HTTPS)
  * and local school Wi-Fi / LAN access:
  * - Remote/public internet hosts MUST use HTTPS with a valid public domain
- *   (e.g., https://your-school.trycloudflare.com or https://macasandig.attendsure.com.ph)
+ *   (e.g., https://attendsure.app or https://your-school.trycloudflare.com)
  * - Private school LAN hosts (192.168.x.x, 10.x.x.x, 172.16-31.x.x, localhost,
  *   .local, or local macasandig.attendsure.com.ph) may use HTTP or HTTPS
  * - Never allows dangerous schemes, embedded credentials, paths, query strings,
@@ -116,7 +116,7 @@ export function validateProductionServerUrl(rawUrl?: string | null): ServerUrlVa
     return {
       ok: false,
       error:
-        'Please enter a remote Cloudflare HTTPS address or a local school Wi-Fi address (for example: https://macasandig.attendsure.com.ph or http://192.168.100.9:8000).',
+        'Please enter a remote Cloudflare HTTPS address or a local school Wi-Fi address (for example: https://attendsure.app or http://192.168.100.9:8000).',
     };
   }
 
@@ -152,7 +152,7 @@ export function validateProductionServerUrl(rawUrl?: string | null): ServerUrlVa
     return {
       ok: false,
       error:
-        'Please enter a valid address such as https://macasandig.attendsure.com.ph, a Cloudflare Tunnel link, or http://192.168.100.9:8000.',
+        'Please enter a valid address such as https://attendsure.app, a Cloudflare Tunnel link, or http://192.168.100.9:8000.',
     };
   }
 
@@ -172,7 +172,7 @@ export function validateProductionServerUrl(rawUrl?: string | null): ServerUrlVa
     return {
       ok: false,
       error:
-        'Enter only the main school server address without extra paths (for example: https://macasandig.attendsure.com.ph).',
+        'Enter only the main school server address without extra paths (for example: https://attendsure.app).',
     };
   }
   if (parsed.port) {
@@ -214,7 +214,7 @@ export function validateProductionServerUrl(rawUrl?: string | null): ServerUrlVa
     if (!FQDN_RE.test(hostname)) {
       return {
         ok: false,
-        error: 'Please enter a valid domain name such as https://macasandig.attendsure.com.ph.',
+        error: 'Please enter a valid domain name such as https://attendsure.app.',
       };
     }
   }
@@ -379,6 +379,8 @@ export function getCandidateServers(): string[] {
     const { protocol, hostname, port, origin } = window.location;
     const isStandardWebPort = !port || port === '80' || port === '443';
     const isTunnelOrigin =
+      hostname === 'attendsure.app' ||
+      hostname.endsWith('.attendsure.app') ||
       hostname.endsWith('.trycloudflare.com') ||
       hostname.endsWith('.attendsure.com.ph') ||
       hostname.endsWith('.attendsure.ph');
@@ -584,7 +586,7 @@ export async function setServerBaseUrl(newUrl: string): Promise<boolean> {
     if (!validation.ok || !validation.normalized) {
       throw new Error(
         validation.error ||
-          'Please enter a valid public HTTPS school server address (for example: https://macasandig.attendsure.com.ph).'
+          'Please enter a valid public HTTPS school server address (for example: https://attendsure.app).'
       );
     }
     normalized = validation.normalized;
@@ -635,7 +637,7 @@ export async function testServerConnection(
           ok: false,
           message:
             checked.error ||
-            'Please enter a valid HTTPS school server address (for example: https://macasandig.attendsure.com.ph).',
+            'Please enter a valid HTTPS school server address (for example: https://attendsure.app).',
           pingMs: 0,
         };
       }

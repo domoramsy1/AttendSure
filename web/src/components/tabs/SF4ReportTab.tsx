@@ -392,25 +392,54 @@ export const SF4ReportTab: React.FC<SF4ReportTabProps> = ({
       return [{ pageNumber: 1, totalPages: 1, groups: filteredGradeGroups, isFinalPage: true }];
     }
 
-    const rawPages: Array<{ groups: SF4GradeGroup[] }> = [];
+    const firstCap = Math.max(10, Math.floor((printableHeight - 2.45) / rowH));
+    const middleCap = Math.max(14, Math.floor((printableHeight - 1.25) / rowH));
+    const lastCap = Math.max(8, Math.floor((printableHeight - 3.35) / rowH));
+
+    const rawPages: Array<{ groups: SF4GradeGroup[]; rowCount: number }> = [];
     let currentGroups: SF4GradeGroup[] = [];
     let currentRows = 0;
 
     filteredGradeGroups.forEach((grp) => {
       const grpRows = grp.sections.length > 0 ? grp.sections.length + 1 : 1;
-      const cap = rawPages.length === 0 ? 18 : 26;
+      const cap = rawPages.length === 0 ? firstCap : middleCap;
       if (currentRows + grpRows <= cap || currentGroups.length === 0) {
         currentGroups.push(grp);
         currentRows += grpRows;
       } else {
-        rawPages.push({ groups: currentGroups });
+        rawPages.push({ groups: currentGroups, rowCount: currentRows });
         currentGroups = [grp];
         currentRows = grpRows;
       }
     });
 
     if (currentGroups.length > 0) {
-      rawPages.push({ groups: currentGroups });
+      rawPages.push({ groups: currentGroups, rowCount: currentRows });
+    }
+
+    // If the final page exceeds lastCap (because of Guidelines + Signatories + School Seal footer),
+    // split the trailing grade group(s) onto a fresh final page so all SF4 pages keep equal width.
+    if (rawPages.length > 0) {
+      const last = rawPages[rawPages.length - 1];
+      if (last.rowCount > lastCap && last.groups.length > 1) {
+        const kept: SF4GradeGroup[] = [];
+        const moved: SF4GradeGroup[] = [];
+        let movedRows = 0;
+        for (let i = last.groups.length - 1; i >= 0; i -= 1) {
+          const g = last.groups[i];
+          const gRows = g.sections.length > 0 ? g.sections.length + 1 : 1;
+          if (i > 0 && movedRows + gRows <= lastCap) {
+            moved.unshift(g);
+            movedRows += gRows;
+          } else {
+            kept.unshift(g);
+          }
+        }
+        if (moved.length > 0 && kept.length > 0) {
+          rawPages[rawPages.length - 1] = { groups: kept, rowCount: last.rowCount - movedRows };
+          rawPages.push({ groups: moved, rowCount: movedRows });
+        }
+      }
     }
 
     const total = rawPages.length;
@@ -680,7 +709,9 @@ export const SF4ReportTab: React.FC<SF4ReportTabProps> = ({
               style={{
                 backgroundColor: pageConfig.pageColor || '#ffffff',
                 color: '#000000',
-                width: isPrinting ? '100%' : `${pageWidthInches}in`,
+                width: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
+                minWidth: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
+                maxWidth: isPrinting && !isExportingPdf ? '100%' : `${pageWidthInches}in`,
                 minHeight:
                   pageConfig.layoutMode === 'pageless'
                     ? 'auto'

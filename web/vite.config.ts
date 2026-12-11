@@ -156,16 +156,26 @@ function parseExtraAllowedHosts(): string[] {
 
 const ALLOWED_WEB_HOSTS = Array.from(
   new Set([
+    'attendsure.app',
+    'www.attendsure.app',
+    '.attendsure.app',
     'macasandig.attendsure.com.ph',
     '.attendsure.com.ph',
     '.attendsure.ph',
-    'attendsure.tailfda8ed.ts.net',
     '.trycloudflare.com',
+    '.local',
+    '.lan',
+    '.localdomain',
     'localhost',
     '127.0.0.1',
     ...parseExtraAllowedHosts(),
   ])
 );
+
+const IS_WINDOWS = process.platform === 'win32';
+const DEFAULT_DEV_PORT =
+  Number(process.env.VITE_PORT) || (IS_WINDOWS ? 80 : 5173);
+const COMPANION_BRIDGE_PORTS = IS_WINDOWS ? [80, 5173] : [5173];
 
 function detectForwardedProto(req: IncomingMessage): string {
   const cfVisitor = String(req.headers['cf-visitor'] || '');
@@ -243,14 +253,14 @@ function buildBackendProxy(): Record<string, ProxyOptions> {
 
 export default defineConfig({
   base: '/',
-  plugins: [react(), multiPortBridgePlugin([80, 5173])],
+  plugins: [react(), multiPortBridgePlugin(COMPANION_BRIDGE_PORTS)],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
     },
   },
   server: {
-    port: 80,
+    port: DEFAULT_DEV_PORT,
     host: true,
     strictPort: false,
     allowedHosts: ALLOWED_WEB_HOSTS,

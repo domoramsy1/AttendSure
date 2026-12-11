@@ -256,7 +256,9 @@ export const StudentsTab: React.FC = () => {
           total_sections: Number(res.data.total_sections ?? 0),
         });
       }
-    } catch {}
+    } catch {
+      // Retain existing student metrics when offline
+    }
   }, []);
 
   const loadStudents = useCallback(

@@ -13,6 +13,7 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import functools
 import html
 import http.server
@@ -49,16 +50,22 @@ FIGURE_SLUGS = [
 
 def find_chromium_binary() -> Path:
     candidates = [
+        # Windows
         Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe",
         Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Google" / "Chrome" / "Application" / "chrome.exe",
         Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
         Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
         Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        # macOS
+        Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+        Path.home() / "Applications" / "Google Chrome.app" / "Contents" / "MacOS" / "Google Chrome",
     ]
     for p in candidates:
         if p.is_file():
             return p
-    for name in ("chrome", "google-chrome", "chromium", "msedge"):
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge", "microsoft-edge"):
         found = shutil.which(name)
         if found:
             return Path(found)
@@ -80,8 +87,35 @@ def extract_figures(md_text: str) -> list[tuple[str, str, str]]:
     return results
 
 
-def build_diagram_html(title: str, mermaid_code: str) -> str:
+def resolve_system_version() -> str:
+    """Resolve the active semantic AttendSure release version (Git tag -> web/package.json -> 1.0.0)."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(PROJECT_ROOT), "describe", "--tags", "--abbrev=0"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        tag = (proc.stdout or "").strip().lstrip("vV")
+        if re.match(r"^\d+\.\d+\.\d+$", tag):
+            return tag
+    except Exception:
+        pass
+    for pkg_path in (PROJECT_ROOT / "web" / "package.json", PROJECT_ROOT / "mobile" / "package.json"):
+        if pkg_path.is_file():
+            try:
+                ver = str(json.loads(pkg_path.read_text(encoding="utf-8")).get("version") or "").strip()
+                if re.match(r"^\d+\.\d+\.\d+$", ver):
+                    return ver
+            except Exception:
+                pass
+    return "1.0.0"
+
+
+def build_diagram_html(title: str, mermaid_code: str, version: str = "1.0.0") -> str:
     safe_title = html.escape(title)
+    safe_version = html.escape(version)
     normalized = mermaid_code.replace("\\n", "<br/>")
     code_json = json.dumps(normalized).replace("</", "<\\/")
     return f"""<!DOCTYPE html>
@@ -166,7 +200,7 @@ def build_diagram_html(title: str, mermaid_code: str) -> str:
     <div id="diagram-host"></div>
     <div class="fig-footer">
       <span>Official Capstone Manuscript Figure (300-DPI Print Ready)</span>
-      <span>AttendSure v3 · Pure Software · Zero Docker</span>
+      <span>AttendSure v{safe_version} · Pure Software · Local LAN &amp; Cloudflare Tunnel</span>
     </div>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
@@ -228,6 +262,24 @@ def trim_white_canvas(png_path: Path, margin: int = 28) -> tuple[int, int]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Render 300-DPI PNG and vector SVG manuscript diagrams from docs/SYSTEM_DIAGRAMS_MANUSCRIPT.md."
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=OUT_DIR,
+        help=f"Destination directory for PNG/SVG figures (default: {OUT_DIR})",
+    )
+    parser.add_argument(
+        "--version",
+        default=None,
+        help="Optional explicit version override (defaults to active Git tag / package version).",
+    )
+    args = parser.parse_args()
+    out_dir = args.output_dir
+    active_version = (args.version or "").strip().lstrip("vV") or resolve_system_version()
+
     if not MANUSCRIPT_MD.is_file():
         print(f"[ERROR] Missing {MANUSCRIPT_MD}", file=sys.stderr)
         return 1
@@ -239,12 +291,15 @@ def main() -> int:
         print("[ERROR] No Mermaid figures found in SYSTEM_DIAGRAMS_MANUSCRIPT.md", file=sys.stderr)
         return 1
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    print(f"AttendSure v{active_version} | Rendering {len(figures)} figure(s) to {out_dir}")
 
     with tempfile.TemporaryDirectory(prefix="attendsure_figs_") as tmp_str:
         tmp_dir = Path(tmp_str)
         for slug, title, code in figures:
-            (tmp_dir / f"{slug}.html").write_text(build_diagram_html(title, code), encoding="utf-8")
+            (tmp_dir / f"{slug}.html").write_text(
+                build_diagram_html(title, code, version=active_version), encoding="utf-8"
+            )
 
         class QuietHandler(http.server.SimpleHTTPRequestHandler):
             def log_message(self, format: str, *args: object) -> None:
@@ -259,8 +314,8 @@ def main() -> int:
         try:
             for slug, title, _code in figures:
                 url = f"http://127.0.0.1:{port}/{slug}.html"
-                png_out = OUT_DIR / f"{slug}.png"
-                svg_out = OUT_DIR / f"{slug}.svg"
+                png_out = out_dir / f"{slug}.png"
+                svg_out = out_dir / f"{slug}.svg"
 
                 # 1. Capture high-DPI PNG (2x scale -> ~2400-3100px wide crisp 300-DPI manuscript image)
                 cmd_png = [

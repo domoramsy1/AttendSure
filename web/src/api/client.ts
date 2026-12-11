@@ -125,7 +125,8 @@ export const isLocalOrLanHost = (hostname: string): boolean => {
     cleanHost.startsWith('192.168.') ||
     cleanHost.startsWith('10.') ||
     cleanHost.endsWith('.local') ||
-    cleanHost.endsWith('.lan')
+    cleanHost.endsWith('.lan') ||
+    cleanHost.endsWith('.localdomain')
   ) {
     return true;
   }
@@ -141,7 +142,7 @@ const isLocalSchoolDevOrigin = (protocol: string, hostname: string): boolean =>
   protocol === 'http:' && hostname.toLowerCase() === 'macasandig.attendsure.com.ph';
 
 export const DESKTOP_SERVER_STORAGE_KEY = 'attendsure_desktop_server_url';
-export const PRODUCTION_DESKTOP_API_URL = 'https://macasandig.attendsure.com.ph';
+export const PRODUCTION_DESKTOP_API_URL = 'https://attendsure.app';
 
 const normalizeConfiguredOrigin = (rawUrl?: string | null): string => {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
@@ -162,7 +163,7 @@ export const validateWebServerUrl = (rawUrl?: string | null): WebServerUrlValida
     return {
       ok: false,
       error:
-        'Enter a Cloudflare Tunnel HTTPS link (e.g., https://your-school.trycloudflare.com) or local school Wi-Fi address (e.g., http://192.168.100.9:8000).',
+        'Enter a Cloudflare Tunnel HTTPS link (e.g., https://attendsure.app) or local school Wi-Fi address (e.g., http://192.168.100.9:8000).',
     };
   }
   const trimmed = rawUrl.trim();
@@ -182,7 +183,7 @@ export const validateWebServerUrl = (rawUrl?: string | null): WebServerUrlValida
   } catch {
     return {
       ok: false,
-      error: 'Please enter a valid web address such as https://macasandig.attendsure.com.ph or http://192.168.100.9:8000.',
+      error: 'Please enter a valid web address such as https://attendsure.app or http://192.168.100.9:8000.',
     };
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
@@ -294,6 +295,14 @@ export const testWebServerConnection = async (
   }
 };
 
+export const getConfiguredCloudflareUrl = (): string =>
+  normalizeConfiguredOrigin(import.meta.env.VITE_CLOUDFLARE_TUNNEL_URL) ||
+  normalizeConfiguredOrigin(import.meta.env.VITE_DESKTOP_API_URL) ||
+  PRODUCTION_DESKTOP_API_URL;
+
+export const getConfiguredLocalWebUrl = (): string =>
+  normalizeConfiguredOrigin(import.meta.env.VITE_LOCAL_API_URL);
+
 const resolveDesktopBaseUrl = (): string => {
   const savedDesktopUrl = getSavedServerOverride();
   if (savedDesktopUrl) return savedDesktopUrl;
@@ -303,6 +312,9 @@ const resolveDesktopBaseUrl = (): string => {
 
   const desktopEnvUrl = normalizeConfiguredOrigin(import.meta.env.VITE_DESKTOP_API_URL);
   if (desktopEnvUrl) return desktopEnvUrl;
+
+  const localEnvUrl = getConfiguredLocalWebUrl();
+  if (localEnvUrl) return localEnvUrl;
 
   return PRODUCTION_DESKTOP_API_URL;
 };
@@ -335,6 +347,8 @@ export const resolveBaseUrl = (): string => {
       return `${protocol}//${hostname}`;
     }
     if (
+      hostname === 'attendsure.app' ||
+      hostname.endsWith('.attendsure.app') ||
       hostname.includes('attendsure.ph') ||
       hostname.includes('attendsure.com.ph') ||
       hostname.includes('trycloudflare.com')
@@ -359,7 +373,10 @@ export const resolveMediaUrl = (rawUrl?: string | null): string | null => {
   if (trimmed.startsWith('http://')) {
     const lower = trimmed.toLowerCase();
     const isTunnelHost =
-      lower.includes('.ts.net/') || lower.includes('.trycloudflare.com/');
+      lower.includes('.trycloudflare.com/') ||
+      lower.startsWith('http://attendsure.app/') ||
+      lower.startsWith('http://www.attendsure.app/') ||
+      lower.includes('.attendsure.app/');
     try {
       const parsed = new URL(trimmed);
       const parsedHost = parsed.hostname.toLowerCase();

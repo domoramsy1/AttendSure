@@ -1,8 +1,9 @@
 {
-  "active_tunnel_url": "https://attendsure.tailfda8ed.ts.net",
+  "active_tunnel_url": "https://attendsure.app",
   "lan_servers": [
     "http://127.0.0.1:8000",
     "http://localhost:8000"
   ],
-  "production_domain": "https://attendsure.tailfda8ed.ts.net"
+  "production_domain": "https://attendsure.app",
+  "tunnel_provider": "cloudflare"
 }

@@ -47,16 +47,22 @@ OFFICIAL_SYSTEM_TITLE = "AttendSure: Geofencing System for Attendance and Loafin
 def find_chromium_binary() -> Path:
     """Locate Google Chrome or Microsoft Edge on Windows, macOS, or Linux."""
     candidates = [
+        # Windows
         Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe",
         Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Google" / "Chrome" / "Application" / "chrome.exe",
         Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
         Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
         Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        # macOS
+        Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+        Path.home() / "Applications" / "Google Chrome.app" / "Contents" / "MacOS" / "Google Chrome",
     ]
     for path in candidates:
         if path.is_file():
             return path
-    for name in ("chrome", "google-chrome", "chromium", "msedge"):
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge", "microsoft-edge"):
         found = shutil.which(name)
         if found:
             return Path(found)
@@ -102,12 +108,41 @@ def extract_title_and_body(markdown_text: str, fallback_name: str) -> tuple[str,
     return OFFICIAL_SYSTEM_TITLE, fallback_name, markdown_text
 
 
-def extract_doc_meta(body_markdown: str) -> tuple[str, str]:
+def resolve_system_version() -> str:
+    """Resolve the active semantic AttendSure release version (Git tag -> web/package.json -> 1.0.0)."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(PROJECT_ROOT), "describe", "--tags", "--abbrev=0"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        tag = (proc.stdout or "").strip().lstrip("vV")
+        if re.match(r"^\d+\.\d+\.\d+$", tag):
+            return tag
+    except Exception:
+        pass
+    for pkg_path in (PROJECT_ROOT / "web" / "package.json", PROJECT_ROOT / "mobile" / "package.json"):
+        if pkg_path.is_file():
+            try:
+                ver = str(json.loads(pkg_path.read_text(encoding="utf-8")).get("version") or "").strip()
+                if re.match(r"^\d+\.\d+\.\d+$", ver):
+                    return ver
+            except Exception:
+                pass
+    return "1.0.0"
+
+
+def extract_doc_meta(body_markdown: str, version_override: str | None = None) -> tuple[str, str]:
     """Extract version and date text if present near the top of the document."""
     head = "\n".join(body_markdown.splitlines()[:18])
     ver_match = re.search(r"\*\*Document Version:\*\*\s*([^\n|]+)", head)
     date_match = re.search(r"\*\*(?:Effective Date|Last Updated|Defense Date):\*\*\s*([^\n|]+)", head)
-    version = ver_match.group(1).strip() if ver_match else "3.0"
+    if version_override and version_override.strip():
+        version = version_override.strip().lstrip("vV")
+    else:
+        version = ver_match.group(1).strip() if ver_match else resolve_system_version()
     date_str = date_match.group(1).strip() if date_match else "December 11, 2026"
     return version, date_str
 
@@ -115,12 +150,13 @@ def extract_doc_meta(body_markdown: str) -> tuple[str, str]:
 def build_html_document(
     md_path: Path,
     logo_data_uri: str,
+    version_override: str | None = None,
 ) -> str:
     """Construct a self-contained HTML page styled with AttendSure brand tokens for Chrome PDF print."""
     raw_md = md_path.read_text(encoding="utf-8")
     fallback_title = md_path.stem.replace("_", " ").title()
     kicker, doc_title, body_md = extract_title_and_body(raw_md, fallback_title)
-    doc_version, doc_date = extract_doc_meta(body_md)
+    doc_version, doc_date = extract_doc_meta(body_md, version_override=version_override)
 
     safe_doc_title = html.escape(doc_title)
     safe_kicker = html.escape(kicker)
@@ -484,11 +520,13 @@ def build_html_document(
     /* Tables */
     #content table {{
       width: 100%;
+      max-width: 100%;
+      table-layout: auto;
       border-collapse: separate;
       border-spacing: 0;
       margin: 10px 0 14px 0;
-      font-size: 8.4pt;
-      line-height: 1.42;
+      font-size: 8.2pt;
+      line-height: 1.4;
       border: 1px solid var(--border-strong);
       border-radius: 7px;
       overflow: hidden;
@@ -792,21 +830,54 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         return
 
 
-def export_all_docs(docs_dir: Path, output_dir: Path, only_files: list[str] | None = None) -> list[Path]:
+ROOT_EXTRA_DOCS: list[tuple[Path, str]] = [
+    (PROJECT_ROOT / "README.md", "README"),
+    (PROJECT_ROOT / "TEAMMATE_SETUP_GUIDE.md", "TEAMMATE_SETUP_GUIDE"),
+    (PROJECT_ROOT / "web" / "README.md", "WEB_PORTAL_README"),
+    (PROJECT_ROOT / "mobile" / "AGENTS.md", "MOBILE_DEVELOPER_GUIDE"),
+]
+
+
+def export_all_docs(
+    docs_dir: Path,
+    output_dir: Path,
+    only_files: list[str] | None = None,
+    version_override: str | None = None,
+    include_root: bool = False,
+    clean_output: bool = False,
+) -> list[Path]:
     browser = find_chromium_binary()
     logo_data_uri = load_logo_data_uri()
     output_dir.mkdir(parents=True, exist_ok=True)
+    if clean_output:
+        for existing in list(output_dir.iterdir()):
+            if existing.is_file() or existing.is_symlink():
+                existing.unlink()
+            elif existing.is_dir():
+                shutil.rmtree(existing)
 
-    md_files = sorted(docs_dir.glob("*.md"))
+    active_version = (version_override or "").strip().lstrip("vV") or resolve_system_version()
+
+    source_entries: list[tuple[Path, str]] = [(p, p.stem) for p in sorted(docs_dir.glob("*.md"))]
+    if include_root:
+        for extra_path, out_stem in ROOT_EXTRA_DOCS:
+            if extra_path.is_file():
+                source_entries.append((extra_path, out_stem))
+
     if only_files:
         wanted = {name.lower() for name in only_files}
-        md_files = [p for p in md_files if p.name.lower() in wanted or p.stem.lower() in wanted]
+        source_entries = [
+            (p, stem)
+            for p, stem in source_entries
+            if p.name.lower() in wanted or p.stem.lower() in wanted or stem.lower() in wanted
+        ]
 
-    if not md_files:
+    if not source_entries:
         raise FileNotFoundError(f"No Markdown files found in {docs_dir}")
 
     print(f"Browser: {browser}")
-    print(f"Source:  {docs_dir} ({len(md_files)} document(s))")
+    print(f"Version: v{active_version}")
+    print(f"Source:  {docs_dir} ({len(source_entries)} document(s))")
     print(f"Output:  {output_dir}")
     print("-" * 72)
 
@@ -821,11 +892,14 @@ def export_all_docs(docs_dir: Path, output_dir: Path, only_files: list[str] | No
 
         # Write all HTML source pages first
         jobs: list[tuple[Path, str, Path]] = []
-        for md_path in md_files:
-            html_name = f"{md_path.stem}.html"
+        for md_path, out_stem in source_entries:
+            html_name = f"{out_stem}.html"
             html_path = site_dir / html_name
-            html_path.write_text(build_html_document(md_path, logo_data_uri), encoding="utf-8")
-            pdf_path = output_dir / f"{md_path.stem}.pdf"
+            html_path.write_text(
+                build_html_document(md_path, logo_data_uri, version_override=version_override),
+                encoding="utf-8",
+            )
+            pdf_path = output_dir / f"{out_stem}.pdf"
             jobs.append((md_path, html_name, pdf_path))
 
         # Serve HTML locally on an ephemeral port using a multi-threaded server so Chrome keep-alive sockets never block
@@ -896,8 +970,30 @@ def main() -> int:
         default=None,
         help="Optional list of specific doc filenames or stems to export.",
     )
+    parser.add_argument(
+        "--version",
+        default=None,
+        help="Optional explicit version override (defaults to document header / active Git tag).",
+    )
+    parser.add_argument(
+        "--include-root",
+        action="store_true",
+        help="Also export README.md, TEAMMATE_SETUP_GUIDE.md, web/README.md, and mobile/AGENTS.md.",
+    )
+    parser.add_argument(
+        "--clean-output",
+        action="store_true",
+        help="Remove existing files from the output directory before exporting so only fresh PDFs remain.",
+    )
     args = parser.parse_args()
-    export_all_docs(args.docs_dir, args.output_dir, args.only)
+    export_all_docs(
+        args.docs_dir,
+        args.output_dir,
+        args.only,
+        version_override=args.version,
+        include_root=args.include_root,
+        clean_output=args.clean_output,
+    )
     return 0
 
 

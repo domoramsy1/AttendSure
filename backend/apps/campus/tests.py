@@ -563,20 +563,21 @@ class CampusSecurityHardeningTests(APITestCase):
         )
         self.assertEqual(get_client_ip(spoofed_req), "203.0.113.50")
 
-        # By default (TRUST_CLOUDFLARE_HEADERS unset), CF-Connecting-IP from local proxy is NOT trusted
-        # (prevents spoofing under Tailscale Funnel); X-Forwarded-For is used instead.
+        # By default (TRUST_CLOUDFLARE_HEADERS=False), CF-Connecting-IP from local proxy is NOT trusted
+        # (prevents header spoofing when running purely on LAN); X-Forwarded-For is used instead.
+        import os
+        from unittest.mock import patch
+
         cf_req = rf.get(
             "/api/v1/accounts/login/",
             REMOTE_ADDR="127.0.0.1",
             HTTP_CF_CONNECTING_IP="198.51.100.88",
             HTTP_X_FORWARDED_FOR="198.51.100.77",
         )
-        self.assertEqual(get_client_ip(cf_req), "198.51.100.77")
+        with patch.dict(os.environ, {"TRUST_CLOUDFLARE_HEADERS": "False"}):
+            self.assertEqual(get_client_ip(cf_req), "198.51.100.77")
 
         # When TRUST_CLOUDFLARE_HEADERS=True is explicitly opted in, valid CF-Connecting-IP is honored
-        import os
-        from unittest.mock import patch
-
         with patch.dict(os.environ, {"TRUST_CLOUDFLARE_HEADERS": "True"}):
             self.assertEqual(get_client_ip(cf_req), "198.51.100.88")
 
@@ -625,12 +626,12 @@ class CampusSecurityHardeningTests(APITestCase):
 
         rf = RequestFactory()
         with patch.dict(os.environ, {"TRUSTED_PROXY_IPS": "127.0.0.1,::1,172.16.0.0/12,fd00::/8"}):
-            docker_proxy_req = rf.get(
+            lan_proxy_req = rf.get(
                 "/api/v1/accounts/login/",
                 REMOTE_ADDR="172.18.0.5",
                 HTTP_X_FORWARDED_FOR="198.51.100.42, 172.18.0.1",
             )
-            self.assertEqual(get_client_ip(docker_proxy_req), "198.51.100.42")
+            self.assertEqual(get_client_ip(lan_proxy_req), "198.51.100.42")
 
             ipv6_proxy_req = rf.get(
                 "/api/v1/accounts/login/",

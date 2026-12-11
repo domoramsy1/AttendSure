@@ -19,6 +19,7 @@ npx expo start                # Start Expo dev server
 npx expo start --android      # Launch on Android device / emulator
 npx expo start --ios          # Launch on iOS simulator
 npx tsc --noEmit              # Run TypeScript type checks
+npx eas build --platform android --profile production # Production APK targeting https://attendsure.app/api/v1
 ```
 
 Always check `package.json` for exact package versions before adding or updating native modules, and run `npx tsc --noEmit` plus `python ../scripts/audit_codebase.py` before finishing changes.
@@ -92,7 +93,7 @@ Never hardcode inline role string checks inside screens; always call the exporte
 | `src/services/backgroundLocation.ts` | Registers **`ATTENDSURE_TEACHER_DUTY_GPS_TASK`** via `expo-task-manager` and `expo-location` (`timeInterval: 60000` / 60s, `distanceInterval: 0` so stationary teachers inside classrooms still send periodic duty heartbeats) with an Android foreground notification. Uses the same unified offline GPS queue on failure and automatically stops on Time Out or sign-out. |
 | `src/services/offlineQueue.ts` | Single unified offline queue for both student QR scans (`attendsure_offline_qr_scans`, synced via `POST /api/v1/attendance/offline-sync/` with `client_scan_uuid`) and foreground/background campus GPS heartbeats (`attendsure_unified_gps_queue_v3`, with automatic one-time migration/drain from legacy keys `attendsure_bg_gps_queue_v2` and ping items in `attendsure_offline_queue`). Preserves original `recorded_at`, `gps_timestamp_ms`, phone health telemetry, and sets `ping_source: 'OFFLINE_QUEUE'` on sync. |
 | `src/context/AuthContext.tsx`, `src/services/authService.ts` & `src/api/client.ts` | Standardized on **JWT access + refresh tokens** stored in `expo-secure-store` with proactive expiry checks and single-flight silent `401` refresh (`/api/v1/accounts/token/refresh/`). Sign-out posts the device's `refresh` token to `/api/v1/accounts/logout/` (blacklisting only that device even if the access token already expired). |
-| `src/services/configService.ts` & `src/components/ServerConfigModal.tsx` | Dual-mode server discovery supporting **Remote Cloudflare Tunnel (`EXPO_PUBLIC_API_BASE_URL`, HTTPS)** and **Local School Wi-Fi (`EXPO_PUBLIC_LOCAL_API_URL`, private LAN)** — races both in parallel via `Promise.any` against `/api/v1/health/db/`, rejects plaintext HTTP to public internet hosts, and provides one-tap **Remote (HTTPS)** / **School Wi-Fi (LAN)** presets plus manual override in `ServerConfigModal`. |
+| `src/services/configService.ts` & `src/components/ServerConfigModal.tsx` | Dual-mode server discovery supporting **Remote Production HTTPS (`EXPO_PUBLIC_API_BASE_URL=https://attendsure.app/api/v1`, normalized cleanly to origin)** and **Local School Wi-Fi (`EXPO_PUBLIC_LOCAL_API_URL`, private LAN)** — races both in parallel via `Promise.any` against `/api/v1/health/db/`, rejects plaintext HTTP to public internet hosts, and provides one-tap **Remote (HTTPS)** / **School Wi-Fi (LAN)** presets plus manual override in `ServerConfigModal`. |
 | `src/services/soundService.ts` | Plays clear vibration/audio feedback cues on successful, duplicate, or invalid student QR camera scans and foreground schedule alarms. |
 
 ---

@@ -8,6 +8,7 @@ param(
     [switch]$ApiOnly,
     [string]$Token = "",
     [string]$ConfigPath = "",
+    [string]$PublicUrl = "",
     [switch]$SyncMobileEnv,
     [switch]$Background
 )
@@ -142,6 +143,30 @@ function Sync-MobileEnvFile {
     Write-Host "  [SYNC] Updated mobile\.env with Remote ($RemoteUrl) and Local ($localApiUrl)" -ForegroundColor Green
 }
 
+function Sync-EndpointsJson {
+    param(
+        [string]$RemoteUrl,
+        [string]$LanIp,
+        [string]$ProdDomain = "https://attendsure.app"
+    )
+    try {
+        $endpointsPath = Join-Path $ProjectRoot "endpoints.json"
+        $lanList = @("http://127.0.0.1:8000", "http://localhost:8000")
+        if ($LanIp -and $LanIp -ne "127.0.0.1") {
+            $lanList = @("http://${LanIp}:8000") + $lanList
+        }
+        $payload = [ordered]@{
+            active_tunnel_url = $RemoteUrl
+            lan_servers       = $lanList
+            production_domain = $ProdDomain
+            tunnel_provider   = "cloudflare"
+        }
+        $payload | ConvertTo-Json -Depth 3 | Set-Content -Path $endpointsPath -Encoding UTF8
+    } catch {
+        # Non-fatal
+    }
+}
+
 $CloudflaredExe = Find-CloudflaredExe
 if (-not $CloudflaredExe) {
     Write-Host "[ERROR] cloudflared was not found on this PC." -ForegroundColor Red
@@ -170,6 +195,14 @@ Write-Host "  cloudflared : $CloudflaredExe" -ForegroundColor Gray
 # Mode A: Permanent Named Tunnel via Dashboard Token
 if ($ResolvedToken) {
     Write-Host "  Tunnel Mode : Permanent Named Tunnel (Cloudflare Token)" -ForegroundColor Green
+    if ($PublicUrl) {
+        $cleanPub = $PublicUrl.TrimEnd("/")
+        Set-Content -Path $UrlFile -Value $cleanPub -Encoding ASCII
+        Sync-EndpointsJson -RemoteUrl $cleanPub -LanIp $LanIp -ProdDomain $cleanPub
+        if ($SyncMobileEnv) {
+            Sync-MobileEnvFile -RemoteUrl $cleanPub -LanIp $LanIp
+        }
+    }
     $cfArgs = @("tunnel", "--no-autoupdate", "run", "--token", $ResolvedToken)
     if ($Background) {
         Start-Process -FilePath $CloudflaredExe -ArgumentList $cfArgs -WindowStyle Minimized | Out-Null
@@ -188,6 +221,14 @@ if ($ConfigPath) {
         exit 1
     }
     Write-Host "  Tunnel Mode : Permanent Named Tunnel ($ConfigPath)" -ForegroundColor Green
+    if ($PublicUrl) {
+        $cleanPub = $PublicUrl.TrimEnd("/")
+        Set-Content -Path $UrlFile -Value $cleanPub -Encoding ASCII
+        Sync-EndpointsJson -RemoteUrl $cleanPub -LanIp $LanIp -ProdDomain $cleanPub
+        if ($SyncMobileEnv) {
+            Sync-MobileEnvFile -RemoteUrl $cleanPub -LanIp $LanIp
+        }
+    }
     $cfArgs = @("tunnel", "--no-autoupdate", "--config", $ConfigPath, "run")
     if ($Background) {
         Start-Process -FilePath $CloudflaredExe -ArgumentList $cfArgs -WindowStyle Minimized | Out-Null
@@ -257,6 +298,7 @@ if (-not $detectedUrl) {
 }
 
 Set-Content -Path $UrlFile -Value $detectedUrl -Encoding ASCII
+Sync-EndpointsJson -RemoteUrl $detectedUrl -LanIp $LanIp
 
 if ($SyncMobileEnv) {
     Sync-MobileEnvFile -RemoteUrl $detectedUrl -LanIp $LanIp

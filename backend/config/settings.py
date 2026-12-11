@@ -52,7 +52,8 @@ _DETECTED_LAN_IPS = _detect_local_lan_ips()
 
 _DEFAULT_ALLOWED_HOSTS = (
     "localhost,127.0.0.1,[::1],testserver,10.0.2.2,"
-    "attendsure.tailfda8ed.ts.net,macasandig.attendsure.com.ph,.attendsure.ph,.attendsure.com.ph"
+    "attendsure.app,www.attendsure.app,.attendsure.app,"
+    "macasandig.attendsure.com.ph,.attendsure.ph,.attendsure.com.ph"
 )
 ALLOWED_HOSTS = [
     h.strip()
@@ -71,8 +72,6 @@ ALLOW_CLOUDFLARE_QUICK_TUNNEL = os.getenv(
 ).strip().lower() in ("true", "1", "yes")
 
 _DESKTOP_APP_ORIGIN = "app://attendsure"
-_TAILSCALE_FUNNEL_HOST = "attendsure.tailfda8ed.ts.net"
-_TAILSCALE_FUNNEL_ORIGIN = f"https://{_TAILSCALE_FUNNEL_HOST}"
 
 if DEBUG or "test" in sys.argv or ALLOW_LOCAL_LAN_ACCESS:
     for _safe_host in (
@@ -81,8 +80,10 @@ if DEBUG or "test" in sys.argv or ALLOW_LOCAL_LAN_ACCESS:
         "[::1]",
         "testserver",
         "10.0.2.2",
+        ".local",
+        ".lan",
+        ".localdomain",
         "macasandig.attendsure.com.ph",
-        _TAILSCALE_FUNNEL_HOST,
         *_DETECTED_LAN_IPS,
     ):
         if _safe_host not in ALLOWED_HOSTS:
@@ -96,15 +97,17 @@ CSRF_TRUSTED_ORIGINS = [
     for o in os.getenv(
         "CSRF_TRUSTED_ORIGINS",
         (
-            "https://attendsure.tailfda8ed.ts.net,"
+            "https://attendsure.app,"
+            "https://www.attendsure.app,"
+            "https://*.attendsure.app,"
             "https://*.attendsure.com.ph,"
             "https://*.attendsure.ph,"
             "app://attendsure,"
             "http://macasandig.attendsure.com.ph,"
             "https://macasandig.attendsure.com.ph,"
-            "http://localhost,http://127.0.0.1,"
-            "http://localhost:5173,http://127.0.0.1:5173,"
-            "http://localhost:4173,http://127.0.0.1:4173,"
+            "http://localhost,http://127.0.0.1,http://[::1],"
+            "http://localhost:5173,http://127.0.0.1:5173,http://[::1]:5173,"
+            "http://localhost:4173,http://127.0.0.1:4173,http://[::1]:4173,"
             "http://localhost:8081,http://127.0.0.1:8081"
         ),
     ).split(",")
@@ -112,9 +115,13 @@ CSRF_TRUSTED_ORIGINS = [
 ]
 if _DESKTOP_APP_ORIGIN not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(_DESKTOP_APP_ORIGIN)
-if (DEBUG or "test" in sys.argv) and _TAILSCALE_FUNNEL_ORIGIN not in CSRF_TRUSTED_ORIGINS:
-    CSRF_TRUSTED_ORIGINS.append(_TAILSCALE_FUNNEL_ORIGIN)
-for _wildcard_origin in ("https://*.attendsure.com.ph", "https://*.attendsure.ph"):
+for _wildcard_origin in (
+    "https://attendsure.app",
+    "https://www.attendsure.app",
+    "https://*.attendsure.app",
+    "https://*.attendsure.com.ph",
+    "https://*.attendsure.ph",
+):
     if _wildcard_origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(_wildcard_origin)
 if ALLOW_CLOUDFLARE_QUICK_TUNNEL and "https://*.trycloudflare.com" not in CSRF_TRUSTED_ORIGINS:
@@ -292,16 +299,21 @@ CORS_ALLOW_HEADERS = [
 ]
 CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Server-Time-Ms", "Date"]
 _DEFAULT_CORS_ORIGINS = (
-    "https://attendsure.tailfda8ed.ts.net,"
     "app://attendsure,"
+    "https://attendsure.app,"
+    "https://www.attendsure.app,"
     "http://macasandig.attendsure.com.ph,"
     "https://macasandig.attendsure.com.ph,"
     "http://localhost,"
     "http://127.0.0.1,"
+    "http://[::1],"
     "http://localhost:5173,"
     "http://127.0.0.1:5173,"
+    "http://[::1]:5173,"
     "http://localhost:5174,"
     "http://127.0.0.1:5174,"
+    "http://localhost:4173,"
+    "http://127.0.0.1:4173,"
     "http://localhost:8081,"
     "http://127.0.0.1:8081,"
     "http://localhost:19006,"
@@ -314,10 +326,9 @@ CORS_ALLOWED_ORIGINS = [
 ]
 if _DESKTOP_APP_ORIGIN not in CORS_ALLOWED_ORIGINS:
     CORS_ALLOWED_ORIGINS.append(_DESKTOP_APP_ORIGIN)
-if (DEBUG or "test" in sys.argv) and _TAILSCALE_FUNNEL_ORIGIN not in CORS_ALLOWED_ORIGINS:
-    CORS_ALLOWED_ORIGINS.append(_TAILSCALE_FUNNEL_ORIGIN)
 
 CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^https://([a-z0-9-]+\.)?attendsure\.app$",
     r"^https://([a-z0-9-]+\.)?attendsure(\.com)?\.ph$",
 ]
 
@@ -348,16 +359,18 @@ for _raw_pub in _explicit_public_urls:
             CSRF_TRUSTED_ORIGINS.append(_pub_origin)
 
 if DEBUG or ALLOW_LOCAL_LAN_ACCESS:
-    # Allow local & school Wi-Fi LAN origins alongside remote Cloudflare HTTPS access
+    # Allow local & school Wi-Fi LAN origins (Windows, macOS, Linux, Android, iOS) alongside Cloudflare HTTPS
     for _lan_regex in (
         r"^http://localhost(:\d+)?$",
         r"^http://127\.0\.0\.1(:\d+)?$",
+        r"^http://\[::1\](:\d+)?$",
         r"^http://macasandig\.attendsure\.com\.ph(:\d+)?$",
+        r"^http://[a-z0-9-]+(\.[a-z0-9-]+)*\.(local|lan|localdomain)(:\d+)?$",
         r"^http://(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?$",
     ):
         if _lan_regex not in CORS_ALLOWED_ORIGIN_REGEXES:
             CORS_ALLOWED_ORIGIN_REGEXES.append(_lan_regex)
-    _local_csrf_hosts = ["localhost", "127.0.0.1", "macasandig.attendsure.com.ph", *_DETECTED_LAN_IPS]
+    _local_csrf_hosts = ["localhost", "127.0.0.1", "[::1]", "macasandig.attendsure.com.ph", *_DETECTED_LAN_IPS]
     _local_csrf_ports = (3000, 4173, 5173, 5174, 5175, 8000, 8080, 8081, 19006)
     for _local_host in _local_csrf_hosts:
         _local_origins = [f"http://{_local_host}"] + [

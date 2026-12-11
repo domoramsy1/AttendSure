@@ -175,7 +175,9 @@ export function getWebAlarmsEnabled(): boolean {
 export function setWebAlarmsEnabled(enabled: boolean): void {
   try {
     localStorage.setItem(ALARM_ENABLED_KEY, enabled ? 'true' : 'false');
-  } catch {}
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
 }
 
 export function getLocalDateStamp(dateObj: Date = getServerNow()): string {
@@ -217,7 +219,9 @@ export function markAlarmDismissed(dateStamp: string, alarmId: string): void {
         localStorage.removeItem(k);
       }
     }
-  } catch {}
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
 }
 
 export function parseTimeToMinutes(hhmm: string | undefined): number | null {

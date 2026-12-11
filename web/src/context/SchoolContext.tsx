@@ -341,7 +341,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (school.school_name || school.school_logo || school.left_logo || school.right_logo) {
       preloadExportDependencies(school);
     }
-  }, [school.school_name, school.school_logo, school.left_logo, school.right_logo]);
+  }, [school]);
 
   return (
     <SchoolContext.Provider value={{ school, loading, refreshSchool, updateSchoolInstantly }}>

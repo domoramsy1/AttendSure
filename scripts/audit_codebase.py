@@ -36,6 +36,8 @@ SKIP_DIRS = {
     "__pycache__",
     "venv",
     ".venv",
+    "venv.bak",
+    "venv_old_backup",
     "_legacy_backup",
     "_archived_legacy",
     "exports",
@@ -64,6 +66,8 @@ RETIRED_TOKENS = [
     "".join(["ros", "ter"]),
 ]
 RETIRED_REGEX = re.compile(r"\b(" + "|".join(RETIRED_TOKENS) + r")\b", re.IGNORECASE)
+FORBIDDEN_INFRA_REGEX = re.compile(r"(?:\b(?:tailscale|tailfda8ed)\b|\.ts\.net\b)", re.IGNORECASE)
+FORBIDDEN_DOCKER_FILENAMES = {"dockerfile", "docker-compose.yml", "docker-compose.yaml", ".dockerignore"}
 
 FORBIDDEN_UI_REGEX = re.compile(
     r"(?:Ed-Fi|UN SDG|SDG\s*(?:4|5|8|11|12|13|16)\b|GDPR|FERPA|COPPA|Startup Showcase|Judge Demo|ParentChat|PushNotification|USB_GUN)",
@@ -318,28 +322,55 @@ def main() -> int:
     else:
         lines.append("[PASS] Zero forbidden foreign acronym jargon or banned UI features in Web & Mobile.")
 
-    # 7. Retired Hardware & Banned Legacy Vocabulary Scan across Codebase
+    # 7. Retired Hardware, Legacy Vocabulary & Zero Docker/Tailscale Infrastructure Scan
     this_file = Path(__file__).resolve()
     testing_audit_file = (SCRIPTS_DIR / "testing" / "audit_codebase.py").resolve()
     retired_hits: list[str] = []
+    infra_hits: list[str] = []
+    infra_scan_suffixes = {".py", ".ts", ".tsx", ".js", ".cjs", ".json", ".conf", ".yml", ".yaml", ".ps1", ".sh", ".bat"}
     for path in PROJECT_ROOT.rglob("*"):
         if not path.is_file() or any(p in SKIP_DIRS for p in path.parts):
             continue
         if path.resolve() in {this_file, testing_audit_file}:
             continue
-        if path.suffix.lower() not in {".py", ".ts", ".tsx"}:
+        lower_name = path.name.lower()
+        if lower_name in FORBIDDEN_DOCKER_FILENAMES or lower_name.startswith("dockerfile."):
+            infra_hits.append(f"{path.relative_to(PROJECT_ROOT)}: retired Docker file")
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        match = RETIRED_REGEX.search(text)
-        if match:
-            retired_hits.append(f"{path.relative_to(PROJECT_ROOT)}: '{match.group(0)}'")
+        rel_posix = path.relative_to(PROJECT_ROOT).as_posix()
+        suffix = path.suffix.lower()
+        if suffix in {".py", ".ts", ".tsx"}:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            match = RETIRED_REGEX.search(text)
+            if match:
+                retired_hits.append(f"{path.relative_to(PROJECT_ROOT)}: '{match.group(0)}'")
+        else:
+            text = None
+        if (
+            suffix in infra_scan_suffixes
+            and not rel_posix.startswith("docs/")
+            and not rel_posix.endswith("package-lock.json")
+            and not rel_posix.endswith("test_audit_regressions.py")
+        ):
+            if text is None:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            infra_match = FORBIDDEN_INFRA_REGEX.search(text)
+            if infra_match:
+                infra_hits.append(f"{rel_posix}: '{infra_match.group(0)}'")
 
-    if retired_hits:
-        failures.append(f"Retired hardware/vocabulary identifiers found: {len(retired_hits)}")
-        lines.append(f"[FAIL] Retired identifier hits: {len(retired_hits)}")
-        lines.extend([f"  - {h}" for h in retired_hits[:25]])
+    if retired_hits or infra_hits:
+        if retired_hits:
+            failures.append(f"Retired hardware/vocabulary identifiers found: {len(retired_hits)}")
+            lines.append(f"[FAIL] Retired identifier hits: {len(retired_hits)}")
+            lines.extend([f"  - {h}" for h in retired_hits[:25]])
+        if infra_hits:
+            failures.append(f"Removed Docker/Tailscale files or references found: {len(infra_hits)}")
+            lines.append(f"[FAIL] Docker/Tailscale infrastructure hits: {len(infra_hits)}")
+            lines.extend([f"  - {h}" for h in infra_hits[:25]])
     else:
-        lines.append("[PASS] Zero retired hardware or banned legacy vocabulary identifiers across codebase.")
+        lines.append(
+            "[PASS] Zero retired hardware, banned vocabulary, Docker files, or Tailscale references across codebase."
+        )
 
     # 8. Timetable Double-Booking Check (requires overlapping time AND intersecting weekdays)
     periods = list(ClassPeriod.objects.filter(is_active=True).select_related("section", "teacher", "subject"))

@@ -24,10 +24,10 @@ export const LEGAL_DOCUMENTS: Record<LegalDocKey, LegalDocument> = {
     key: 'terms',
     title: 'Terms of Service',
     shortLabel: 'Terms',
-    version: 'Version 3.0',
+    version: 'Version 1.0.0',
     effectiveDate: 'December 11, 2026',
     subtitle:
-      'Institutional agreement governing authorized Philippine school staff use of AttendSure: Geofencing System for Attendance and Loafing Monitoring (Web Portal, Windows Desktop App, and Mobile App).',
+      'Institutional agreement governing authorized Philippine school staff use of AttendSure: Geofencing System for Attendance and Loafing Monitoring (Web Portal, Cross-OS Desktop App, and Mobile App).',
     clauses: [
       {
         heading: '1. Pure-Software Educational Purpose',
@@ -72,7 +72,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocKey, LegalDocument> = {
     key: 'privacy',
     title: 'Privacy Policy (RA 10173)',
     shortLabel: 'Privacy',
-    version: 'Version 3.0',
+    version: 'Version 1.0.0',
     effectiveDate: 'December 11, 2026',
     subtitle:
       'Plain-English privacy disclosures aligned with the Philippine Data Privacy Act of 2012 (Republic Act No. 10173) and National Privacy Commission (NPC) rules.',
@@ -110,7 +110,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocKey, LegalDocument> = {
     key: 'aup',
     title: 'Acceptable Use Policy',
     shortLabel: 'Acceptable Use',
-    version: 'Version 3.0',
+    version: 'Version 1.0.0',
     effectiveDate: 'December 11, 2026',
     subtitle:
       'Everyday device care, honest attendance recording, and learner data confidentiality rules for all school staff.',

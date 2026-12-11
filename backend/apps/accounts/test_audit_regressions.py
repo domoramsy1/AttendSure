@@ -5,7 +5,7 @@
 AttendSure - Regression tests covering:
 1. PUT /api/v1/school/settings/ and PUT /api/v1/campus/boundary/ CampusBoundary uniqueness safety
 2. Strict 1-to-1 mobile phone binding at login, refresh token invalidation, and Reset Phone Lock
-3. Tailscale Funnel host/CORS/CSRF configuration alongside localhost development
+3. Cloudflare Tunnel & Local Network host/CORS/CSRF configuration (with zero Tailscale hosts)
 4. PUT partial-field preservation, department filter, 409 delete guards, and date-range filters
 """
 
@@ -315,27 +315,75 @@ class AuditRegressionTests(APITestCase):
         self.teacher_a.refresh_from_db()
         self.assertEqual(self.teacher_a.bound_device_id, "PHONE-B-UUID-002")
 
-    def test_tailscale_funnel_and_localhost_settings_ready(self):
-        self.assertIn("attendsure.tailfda8ed.ts.net", settings.ALLOWED_HOSTS)
+    def test_cloudflare_domain_and_localhost_settings_ready(self):
+        self.assertIn("attendsure.app", settings.ALLOWED_HOSTS)
+        self.assertIn("www.attendsure.app", settings.ALLOWED_HOSTS)
+        self.assertIn("macasandig.attendsure.com.ph", settings.ALLOWED_HOSTS)
         self.assertIn("127.0.0.1", settings.ALLOWED_HOSTS)
         self.assertIn("localhost", settings.ALLOWED_HOSTS)
-        self.assertIn("https://attendsure.tailfda8ed.ts.net", settings.CORS_ALLOWED_ORIGINS)
-        self.assertIn("https://attendsure.tailfda8ed.ts.net", settings.CSRF_TRUSTED_ORIGINS)
+        self.assertIn(".local", settings.ALLOWED_HOSTS)
+        self.assertIn("https://attendsure.app", settings.CORS_ALLOWED_ORIGINS)
+        self.assertIn("https://www.attendsure.app", settings.CORS_ALLOWED_ORIGINS)
+        self.assertIn("https://attendsure.app", settings.CSRF_TRUSTED_ORIGINS)
+        self.assertIn("https://www.attendsure.app", settings.CSRF_TRUSTED_ORIGINS)
+        self.assertIn("https://macasandig.attendsure.com.ph", settings.CORS_ALLOWED_ORIGINS)
+        self.assertIn("https://macasandig.attendsure.com.ph", settings.CSRF_TRUSTED_ORIGINS)
+        self.assertEqual(settings.SECURE_PROXY_SSL_HEADER, ("HTTP_X_FORWARDED_PROTO", "https"))
+        self.assertTrue(settings.USE_X_FORWARDED_HOST)
+        self.assertIn("app://attendsure", settings.CORS_ALLOWED_ORIGINS)
+        self.assertIn("app://attendsure", settings.CSRF_TRUSTED_ORIGINS)
         self.assertIn("x-device-id", settings.CORS_ALLOW_HEADERS)
         self.assertIn("x-client-platform", settings.CORS_ALLOW_HEADERS)
+        # Ensure legacy Tailscale hosts are completely removed
+        for host in settings.ALLOWED_HOSTS:
+            self.assertNotIn("ts.net", host.lower())
+        for origin in settings.CORS_ALLOWED_ORIGINS:
+            self.assertNotIn("ts.net", origin.lower())
+        for origin in settings.CSRF_TRUSTED_ORIGINS:
+            self.assertNotIn("ts.net", origin.lower())
+
+    def test_attendsure_app_https_proxy_signed_media_urls(self):
+        from django.test import RequestFactory
+        from common.media import build_media_url
+
+        rf = RequestFactory()
+        proxied_req = rf.get(
+            "/api/v1/students/",
+            HTTP_HOST="attendsure.app",
+            HTTP_X_FORWARDED_PROTO="https",
+        )
+        signed = build_media_url("/media/students/test_photo.jpg", request=proxied_req)
+        self.assertIsNotNone(signed)
+        self.assertTrue(signed.startswith("https://attendsure.app/media/students/test_photo.jpg?sig="))
+
+        # Defense-in-depth for HSTS-preloaded .app domain even without forwarded proto header
+        plain_req = rf.get("/api/v1/students/", HTTP_HOST="www.attendsure.app")
+        upgraded = build_media_url("/media/students/test_photo.jpg", request=plain_req)
+        self.assertIsNotNone(upgraded)
+        self.assertTrue(upgraded.startswith("https://www.attendsure.app/media/students/test_photo.jpg?sig="))
 
     def test_cloudflare_tunnel_and_local_lan_settings_ready(self):
         import re
 
         self.assertIn(".trycloudflare.com", settings.ALLOWED_HOSTS)
+        self.assertIn(".attendsure.app", settings.ALLOWED_HOSTS)
         self.assertIn(".attendsure.com.ph", settings.ALLOWED_HOSTS)
         self.assertNotIn("*", settings.ALLOWED_HOSTS)
         self.assertIn("https://*.trycloudflare.com", settings.CSRF_TRUSTED_ORIGINS)
+        self.assertIn("https://*.attendsure.app", settings.CSRF_TRUSTED_ORIGINS)
         self.assertIn("https://*.attendsure.com.ph", settings.CSRF_TRUSTED_ORIGINS)
         self.assertTrue(getattr(settings, "ALLOW_LOCAL_LAN_ACCESS", False))
         self.assertFalse(getattr(settings, "TRUST_CLOUDFLARE_HEADERS", False))
 
         regexes = getattr(settings, "CORS_ALLOWED_ORIGIN_REGEXES", [])
+        self.assertTrue(
+            any(re.match(pattern, "https://attendsure.app") for pattern in regexes),
+            f"Expected attendsure.app CORS regex match in {regexes}",
+        )
+        self.assertTrue(
+            any(re.match(pattern, "https://www.attendsure.app") for pattern in regexes),
+            f"Expected www.attendsure.app CORS regex match in {regexes}",
+        )
         self.assertTrue(
             any(re.match(pattern, "https://macasandig-demo.trycloudflare.com") for pattern in regexes),
             f"Expected Cloudflare Quick Tunnel CORS regex match in {regexes}",
@@ -347,6 +395,10 @@ class AuditRegressionTests(APITestCase):
         self.assertTrue(
             any(re.match(pattern, "http://192.168.100.9:5173") for pattern in regexes),
             f"Expected private LAN CORS regex match in {regexes}",
+        )
+        self.assertTrue(
+            any(re.match(pattern, "http://school-server.local:5173") for pattern in regexes),
+            f"Expected macOS/Linux mDNS .local CORS regex match in {regexes}",
         )
 
     def test_put_preserves_role_and_address_and_filters_and_delete_guards(self):

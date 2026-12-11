@@ -122,7 +122,7 @@ $TargetVersionDir = Join-Path $VersionBaseDir $NewTag
 New-Item -ItemType Directory -Path $TargetVersionDir -Force | Out-Null
 
 robocopy "$SourceDir" "$TargetVersionDir" /E /COPY:DAT /DCOPY:T /R:2 /W:1 /MT:16 `
-    /XD "node_modules" "venv" ".venv" "__pycache__" ".expo" "dist" "release" "_legacy_backup" "_archived_legacy" `
+    /XD "node_modules" "venv" ".venv" "venv.bak" "venv_old_backup" "__pycache__" ".expo" "dist" "release" "_legacy_backup" "_archived_legacy" `
     /NP /NFL /NDL | Out-Null
 if ($LASTEXITCODE -ge 8) {
     throw "Robocopy snapshot failed with exit code $LASTEXITCODE."

@@ -126,7 +126,7 @@ export const SettingsTab: React.FC = () => {
     lockedAccountsCount: 0,
     campusName: 'Main Campus',
     campusRadiusMeters: 150,
-    deploymentMode: 'NATIVE_NON_DOCKER',
+    deploymentMode: 'NATIVE_LOCAL_AND_CLOUDFLARE',
     lastChecked: '',
   });
 
@@ -233,7 +233,7 @@ export const SettingsTab: React.FC = () => {
       lockedAccountsCount: Number(sysData?.locked_accounts_count) || 0,
       campusName: String(sysData?.campus_name || 'Main Campus'),
       campusRadiusMeters: Number(sysData?.campus_radius_meters) || 150,
-      deploymentMode: String(sysData?.deployment_mode || 'NATIVE_NON_DOCKER'),
+      deploymentMode: String(sysData?.deployment_mode || 'NATIVE_LOCAL_AND_CLOUDFLARE'),
       lastChecked: formatTime12h(getServerNow(), { includeSeconds: true }),
     });
   }, []);

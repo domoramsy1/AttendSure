@@ -102,12 +102,10 @@ export const EnterpriseSDGWidget: React.FC = () => {
   const [exportStatus, setExportStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const rollCallAbortRef = useRef<AbortController | null>(null);
-  const exportAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return () => {
       rollCallAbortRef.current?.abort();
-      exportAbortRef.current?.abort();
     };
   }, []);
 
@@ -304,7 +302,7 @@ export const EnterpriseSDGWidget: React.FC = () => {
   const governanceMetrics = impactData?.sdg_metrics?.sdg_16_accountable_institutions;
   const atRiskStudents = useMemo(
     () => (Array.isArray(sardoData?.at_risk_students) ? sardoData.at_risk_students : []),
-    [sardoData?.at_risk_students]
+    [sardoData]
   );
 
   const gradeOptions = useMemo(() => {

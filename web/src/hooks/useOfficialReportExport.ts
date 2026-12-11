@@ -251,7 +251,7 @@ export function useOfficialReportExport<TReport>({
         setIsPrinting(false);
       }
     },
-    [reportData, reportRef, refreshAuditMeta, logAudit, getBaseFilename, pageConfig.orientation]
+    [reportData, reportRef, refreshAuditMeta, logAudit, getBaseFilename]
   );
 
   const handleExportWord = useCallback(

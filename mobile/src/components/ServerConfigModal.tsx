@@ -120,7 +120,7 @@ export function ServerConfigModal({ visible, onClose, onSaved }: ServerConfigMod
         showNotice(
           'Invalid School Server Address',
           check.error ||
-            'Enter a remote Cloudflare HTTPS address (for example: https://macasandig.attendsure.com.ph) or a local school Wi-Fi IP (for example: http://192.168.100.9:8000).'
+            'Enter a remote Cloudflare HTTPS address (for example: https://attendsure.app) or a local school Wi-Fi IP (for example: http://192.168.100.9:8000).'
         );
         return;
       }
@@ -143,7 +143,7 @@ export function ServerConfigModal({ visible, onClose, onSaved }: ServerConfigMod
     if (!rawInput || !isValidServerUrl(rawInput)) {
       showNotice(
         'Invalid Address',
-        'Enter a valid school server address (for example: https://macasandig.attendsure.com.ph or http://192.168.100.9:8000).'
+        'Enter a valid school server address (for example: https://attendsure.app or http://192.168.100.9:8000).'
       );
       return;
     }
@@ -309,7 +309,7 @@ export function ServerConfigModal({ visible, onClose, onSaved }: ServerConfigMod
             ]}
             value={url}
             onChangeText={setUrl}
-            placeholder="https://your-school.trycloudflare.com or http://192.168.100.9:8000"
+            placeholder="https://attendsure.app or http://192.168.100.9:8000"
             placeholderTextColor={palette.textMuted}
             autoCapitalize="none"
             autoCorrect={false}

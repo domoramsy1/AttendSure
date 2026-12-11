@@ -9,6 +9,12 @@ backend/.env
 mobile/.env
 web/.env
 local_settings.py
+!.env.example
+!backend/.env.example
+!mobile/.env.example
+!web/.env.example
+!web/.env.development
+!web/.env.production
 
 # Mobile Keystores, Certificates & Private Keys
 *.keystore

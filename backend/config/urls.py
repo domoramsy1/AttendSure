@@ -91,7 +91,7 @@ def serve_cached_media(request, path):
     if not candidate.is_file():
         raise Http404("File not found.")
 
-    if not is_public and getattr(settings, "USE_NGINX_X_ACCEL_REDIRECT", False):
+    if getattr(settings, "USE_NGINX_X_ACCEL_REDIRECT", False):
         response = HttpResponse(status=200)
         response["Content-Type"] = ""
         response["X-Accel-Redirect"] = f"/_protected_media/{quote(rel_path, safe='/')}"

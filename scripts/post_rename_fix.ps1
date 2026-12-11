@@ -21,7 +21,8 @@ $BackendDir = Join-Path $ProjectRoot "backend"
 $WebDir = Join-Path $ProjectRoot "web"
 $MobileDir = Join-Path $ProjectRoot "mobile"
 $VenvDir = Join-Path $BackendDir "venv"
-$VenvBackupDir = Join-Path $BackendDir "venv_old_backup"
+$VenvBackupRoot = Join-Path $BackendDir "venv.bak"
+$LegacyVenvBackupDir = Join-Path $BackendDir "venv_old_backup"
 $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
 $RequirementsFile = Join-Path $BackendDir "requirements.txt"
 $AutoStartScript = Join-Path $PSScriptRoot "install_backend_autostart.ps1"
@@ -121,11 +122,16 @@ try {
 }
 
 $runnerProcs = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -and $_.CommandLine -like "*run_server.py*" }
+    Where-Object {
+        $_.CommandLine -and (
+            $_.CommandLine -like "*run_server.py*" -or
+            $_.CommandLine -like "*$VenvDir*"
+        )
+    }
 foreach ($rp in $runnerProcs) {
     if ($rp.ProcessId -gt 0) {
         Stop-Process -Id ([int]$rp.ProcessId) -Force -ErrorAction SilentlyContinue
-        Write-Host "[OK] Stopped background server PID $($rp.ProcessId)." -ForegroundColor Green
+        Write-Host "[OK] Stopped background Python process PID $($rp.ProcessId)." -ForegroundColor Green
     }
 }
 
@@ -138,12 +144,22 @@ if ($SkipVenvRebuild) {
     $basePython = Find-BasePython -PyVenvCfgPath $pyVenvCfg
     Write-Host "Base Python  : $basePython" -ForegroundColor Gray
 
-    if (Test-Path $VenvBackupDir) {
-        Remove-Item -Path $VenvBackupDir -Recurse -Force
+    if (Test-Path $LegacyVenvBackupDir) {
+        Remove-Item -Path $LegacyVenvBackupDir -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if (Test-Path $VenvBackupRoot) {
+        Remove-Item -Path $VenvBackupRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    $movedBackupDir = $null
     if (Test-Path $VenvDir) {
         Write-Host "Backing up previous venv temporarily..." -ForegroundColor Gray
-        Move-Item -Path $VenvDir -Destination $VenvBackupDir -Force
+        if (-not (Test-Path $VenvBackupRoot)) {
+            New-Item -ItemType Directory -Path $VenvBackupRoot -Force | Out-Null
+        }
+        $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+        $movedBackupDir = Join-Path $VenvBackupRoot "prev_$stamp"
+        Move-Item -Path $VenvDir -Destination $movedBackupDir -Force
     }
 
     try {
@@ -158,22 +174,26 @@ if ($SkipVenvRebuild) {
         if ($LASTEXITCODE -ne 0) {
             throw "pip install -r requirements.txt exited with code $LASTEXITCODE."
         }
-
-        if (Test-Path $VenvBackupDir) {
-            Remove-Item -Path $VenvBackupDir -Recurse -Force
-        }
-        Write-Host "[OK] Rebuilt $VenvDir cleanly with zero old path references." -ForegroundColor Green
     } catch {
         Write-Warning "Virtual environment rebuild failed: $($_.Exception.Message)"
         if (Test-Path $VenvDir) {
             Remove-Item -Path $VenvDir -Recurse -Force -ErrorAction SilentlyContinue
         }
-        if (Test-Path $VenvBackupDir) {
-            Move-Item -Path $VenvBackupDir -Destination $VenvDir -Force
+        if ($movedBackupDir -and (Test-Path $movedBackupDir)) {
+            Move-Item -Path $movedBackupDir -Destination $VenvDir -Force
             Write-Warning "Restored previous backend\venv backup."
         }
         throw
     }
+
+    # Clean up temporary backup AFTER the new venv is confirmed ready so locked files in the old venv never trigger rollback
+    if (Test-Path $VenvBackupRoot) {
+        Remove-Item -Path $VenvBackupRoot -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $VenvBackupRoot) {
+            Write-Warning "New backend\venv is ready, but a locked file in the old backup could not be deleted yet ($VenvBackupRoot). Stop any elevated Python process or reboot, then delete $VenvBackupRoot."
+        }
+    }
+    Write-Host "[OK] Rebuilt $VenvDir cleanly with zero old path references." -ForegroundColor Green
 }
 
 # 3. Clean stale build/bundler caches that may hold old absolute paths
@@ -193,7 +213,11 @@ foreach ($cp in $cachePaths) {
 $pycacheDirs = @()
 foreach ($scanDir in @($BackendDir, $PSScriptRoot)) {
     $pycacheDirs += Get-ChildItem -Path $scanDir -Directory -Recurse -Filter "__pycache__" -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -notlike "$VenvDir*" }
+        Where-Object {
+            $_.FullName -notlike "$VenvDir*" -and
+            $_.FullName -notlike "$VenvBackupRoot*" -and
+            $_.FullName -notlike "$LegacyVenvBackupDir*"
+        }
 }
 foreach ($pc in $pycacheDirs) {
     Remove-Item -Path $pc.FullName -Recurse -Force -ErrorAction SilentlyContinue

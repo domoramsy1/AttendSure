@@ -30,7 +30,7 @@ def main():
         run_cmd(["git", "stash", "push", "-m", "attendsure_update_stash"], PROJECT_ROOT)
     run_cmd(["git", "pull", "origin", "main", "--tags"], PROJECT_ROOT)
     if dirty:
-        subprocess.run(["git", "stash", "pop"], cwd=str(PROJECT_ROOT), shell=True)
+        subprocess.run(["git", "stash", "pop"], cwd=str(PROJECT_ROOT), shell=(sys.platform == "win32"))
 
     run_cmd([sys.executable, "-m", "pip", "install", "-r", "requirements.txt", "--quiet"], BACKEND_DIR)
     run_cmd([sys.executable, "manage.py", "migrate"], BACKEND_DIR)

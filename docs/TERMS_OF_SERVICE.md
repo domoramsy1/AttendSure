@@ -1,8 +1,8 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Terms of Service
 
-**Document Version:** 3.0  
+**Document Version:** 1.0.0  
 **Effective Date:** December 11, 2026  
-**Platform Scope:** AttendSure Web Portal, Windows Desktop App (Electron), Mobile App (Android & iOS), and Backend Services  
+**Platform Scope:** AttendSure Web Portal, Desktop App (Electron — Windows, macOS & Linux), Mobile App (Android & iOS), and Backend Services  
 **Governing Jurisdiction:** Republic of the Philippines
 
 ---

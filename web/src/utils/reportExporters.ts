@@ -520,11 +520,16 @@ export const exportElementToLocalPdf = async (opts: {
     node.style.marginBottom = '0px';
     node.style.borderRadius = '0px';
     try {
+      const captureW = Math.max(node.scrollWidth, node.offsetWidth, 1);
+      const captureH = Math.max(node.scrollHeight, node.offsetHeight, 1);
       return await html2canvas(node, {
         scale: 2,
         useCORS: true,
         allowTaint: false,
         logging: false,
+        width: captureW,
+        height: captureH,
+        windowWidth: Math.max(captureW, document.documentElement.clientWidth || captureW),
         scrollX: 0,
         scrollY: 0,
         backgroundColor: pageBg,
@@ -542,12 +547,14 @@ export const exportElementToLocalPdf = async (opts: {
     doc: InstanceType<typeof jsPDF>,
     canvas: HTMLCanvasElement,
     isFirstPageRef: { added: number },
-    forceSinglePage = false
+    forceSinglePage = false,
+    maxUniformDrawW?: number
   ) => {
     const pxPerInch = canvas.width / availW;
     const sliceHeightPx = Math.max(100, Math.floor(availH * pxPerInch));
 
     // Official pre-paginated DepEd/CSC sheets ALWAYS fit cleanly onto 1 uncut page per sheet
+    // and share a consistent target width so Page 1, Page 2, ... Page N never render with mismatched table sizes.
     if (forceSinglePage || canvas.height <= sliceHeightPx * 1.25) {
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (ctx && !canvasHasVisibleInk(ctx, canvas.width, canvas.height, bgRgb)) return;
@@ -555,7 +562,11 @@ export const exportElementToLocalPdf = async (opts: {
         doc.addPage([opts.pageWidthInches, opts.pageHeightInches], opts.orientation);
       }
       fillPdfPageBackground(doc, opts.pageWidthInches, opts.pageHeightInches, bgRgb);
-      const scale = Math.min(availW / canvas.width, availH / canvas.height);
+      const targetW =
+        typeof maxUniformDrawW === 'number' && maxUniformDrawW > 0
+          ? Math.min(availW, maxUniformDrawW)
+          : availW;
+      const scale = Math.min(targetW / canvas.width, availH / canvas.height);
       const drawW = canvas.width * scale;
       const drawH = canvas.height * scale;
       const offsetX = mLeft + Math.max(0, (availW - drawW) / 2);
@@ -651,6 +662,22 @@ export const exportElementToLocalPdf = async (opts: {
     });
     const pageTracker = { added: 0 };
     if (pageNodes.length > 0) {
+      // Pre-compute a uniform maximum draw width across all official pre-paginated sheets
+      // (without holding multiple canvases in RAM) so multi-page SF1/SF2/SF4/DTR exports
+      // ALWAYS have identical table width and typography across every page.
+      const officialNodes = pageNodes.filter((n) => n.matches(officialFixedSelector));
+      let uniformOfficialDrawW = availW;
+      if (officialNodes.length > 1) {
+        for (const n of officialNodes) {
+          const w = Math.max(1, n.scrollWidth, n.offsetWidth);
+          const h = Math.max(1, n.scrollHeight, n.offsetHeight);
+          const pageDrawW = Math.min(availW, availH * (w / h));
+          if (pageDrawW < uniformOfficialDrawW) {
+            uniformOfficialDrawW = pageDrawW;
+          }
+        }
+      }
+
       for (const node of pageNodes) {
         await yieldToMainFrame();
         const canvas = await captureNode(node);
@@ -660,7 +687,13 @@ export const exportElementToLocalPdf = async (opts: {
           continue;
         }
         const isFixedOfficialSheet = node.matches(officialFixedSelector);
-        await addCanvasSlicedToDoc(doc, canvas, pageTracker, isFixedOfficialSheet);
+        await addCanvasSlicedToDoc(
+          doc,
+          canvas,
+          pageTracker,
+          isFixedOfficialSheet,
+          isFixedOfficialSheet ? uniformOfficialDrawW : undefined
+        );
         canvas.width = 0;
         canvas.height = 0;
       }
