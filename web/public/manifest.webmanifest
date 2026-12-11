@@ -1,0 +1,25 @@
+{
+  "name": "AttendSure: Geofencing System for Attendance and Loafing Monitoring",
+  "short_name": "AttendSure",
+  "description": "AttendSure: Geofencing System for Attendance and Loafing Monitoring",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F4F7FB",
+  "theme_color": "#0B2D63",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

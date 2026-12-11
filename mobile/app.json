@@ -1,0 +1,93 @@
+{
+  "expo": {
+    "name": "AttendSure",
+    "slug": "attendsure-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.attendsure.mobile",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "AttendSure uses your location to verify presence inside campus boundaries for verified attendance records.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "AttendSure uses background location during school hours to maintain verified campus presence.",
+        "NSCameraUsageDescription": "AttendSure uses the camera to scan official student QR ID cards and capture profile or excuse letter photos.",
+        "NSPhotoLibraryUsageDescription": "AttendSure accesses your photo library so you can choose a profile photo, school seal, or supporting proof image.",
+        "NSFaceIDUsageDescription": "AttendSure uses your phone's built-in biometric sensor to verify your identity for daily campus check-in.",
+        "NSLocalNetworkUsageDescription": "AttendSure connects to your school's local Wi-Fi server when on campus and switches to secure HTTPS when off campus.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "UIBackgroundModes": [
+          "location",
+          "fetch"
+        ]
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#F4F7FB"
+      },
+      "package": "com.attendsure.mobile",
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.WAKE_LOCK",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.CAMERA",
+        "android.permission.VIBRATE",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-local-authentication",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "AttendSure uses your photo library when you choose a profile photo, school logo, or supporting excuse letter image.",
+          "cameraPermission": "AttendSure uses your camera to take a profile photo or capture supporting proof documents."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "AttendSure checks your campus boundary while you are on duty, even when your screen is locked.",
+          "locationWhenInUsePermission": "AttendSure uses your location to verify campus check-ins.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#F4F7FB",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "dark": {
+            "backgroundColor": "#0B2D63",
+            "image": "./assets/splash-icon-dark.png"
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "65172a2a-3bc4-4676-a9a2-31b7b7bd7c28"
+      }
+    }
+  }
+}

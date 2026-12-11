@@ -1,0 +1,32 @@
+# AttendSure: Geofencing System for Attendance and Loafing Monitoring
+# Permanent Cloudflare Named Tunnel Configuration Example (Native Non-Docker)
+# File: D:\AttendSure\deploy\cloudflared-config.example.yml
+#
+# HOW TO USE (Option A - Cloudflare Dashboard Token, recommended):
+#   1. Open Cloudflare Zero Trust -> Networks -> Tunnels -> Create a tunnel (Cloudflared).
+#   2. Add a Public Hostname:
+#        Domain: macasandig.attendsure.com.ph   (or your school domain)
+#        Service Type: HTTP
+#        URL: 127.0.0.1:80   (local Vite / Nginx unified Web + API + Media proxy)
+#   3. Copy the tunnel token and run natively on Windows (no Docker needed):
+#        .\start_demo.ps1 -Mode cloudflare -TunnelToken "<YOUR_TOKEN>" -PublicUrl "https://macasandig.attendsure.com.ph"
+#
+# HOW TO USE (Option B - Locally Managed YAML Config):
+#   1. cloudflared tunnel login
+#   2. cloudflared tunnel create attendsure-school
+#   3. cloudflared tunnel route dns attendsure-school macasandig.attendsure.com.ph
+#   4. Copy this file to %USERPROFILE%\.cloudflared\config.yml, replace the placeholders below,
+#      and run: .\scripts\start_cloudflare_tunnel.ps1 -ConfigPath "$env:USERPROFILE\.cloudflared\config.yml"
+
+tunnel: REPLACE_WITH_YOUR_TUNNEL_UUID
+credentials-file: C:\Users\REPLACE_WITH_USERNAME\.cloudflared\REPLACE_WITH_YOUR_TUNNEL_UUID.json
+
+ingress:
+  # Route Web Portal, /api/v1/, and /media/ through one unified local web server (port 80)
+  - hostname: macasandig.attendsure.com.ph
+    service: http://127.0.0.1:80
+    originRequest:
+      noTLSVerify: true
+      connectTimeout: 15s
+  # Fallback rule (required by cloudflared)
+  - service: http_status:404

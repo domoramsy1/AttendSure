@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<!-- AttendSure Backend - Official DepEd School Form 1 (SF1) Printable Template -->
+<!-- File: D:\AttendSure\backend\apps\reports\templates\reports\sf1.html -->
+
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>DepEd SF1 - {{ grade_level }} - {{ section_name }}</title>
+  <style>
+    @page { size: legal landscape; margin: 8mm; }
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 7.5pt; color: #000000; background: #ffffff; margin: 0; padding: 8px; }
+    .dmos-head { width: 100%; border-collapse: collapse; border: none; margin-bottom: 4px; }
+    .dmos-head td { border: none; vertical-align: middle; padding: 2px; }
+    .dmos-kicker { font-size: 9pt; font-weight: 700; color: #000000; text-align: center; }
+    .dmos-deped { font-size: 12.5pt; font-weight: 800; color: #000000; text-align: center; }
+    .dmos-title { font-size: 10.5pt; font-weight: 900; text-transform: uppercase; text-align: center; color: #000000; margin: 3px 0 1px; }
+    .dmos-sub { font-size: 6.5pt; font-style: italic; text-align: center; color: #000000; margin-bottom: 5px; }
+    .meta-grid { width: 100%; border-collapse: collapse; margin-bottom: 5px; font-size: 7.2pt; }
+    .meta-grid td { border: 1px solid #000000; padding: 2.5px 5px; text-align: left; }
+    .meta-lbl { background: #f1f5f9; font-weight: 700; width: 10%; }
+    table.sf1 { width: 100%; border-collapse: collapse; margin-top: 3px; font-size: 6.3pt; }
+    table.sf1 th, table.sf1 td { border: 1px solid #000000; padding: 2px 3px; text-align: center; vertical-align: middle; }
+    table.sf1 th { background: #f1f5f9; color: #000000; font-weight: 800; }
+    .left { text-align: left !important; }
+    .group-row td { background: #f8fafc; font-weight: 800; text-align: left !important; }
+    .total-row td { background: #e2e8f0; font-weight: 800; text-align: left !important; }
+    .bottom-grid { width: 100%; border-collapse: collapse; border: none; margin-top: 8px; page-break-inside: avoid; }
+    .bottom-grid > tbody > tr > td { border: none; vertical-align: top; padding: 0 4px 0 0; }
+    table.legend { width: 100%; border-collapse: collapse; font-size: 5.8pt; }
+    table.legend th, table.legend td { border: 1px solid #000000; padding: 1.5px 3px; text-align: left; }
+    table.legend th { background: #f1f5f9; font-weight: 800; text-align: center; }
+    .sig-tbl { width: 100%; border-collapse: collapse; border: none; font-size: 7pt; }
+    .sig-tbl td { border: none; padding: 2px 6px; }
+    .sig-line { border-bottom: 1px solid #000000 !important; font-weight: 800; text-align: center; padding-top: 16px !important; text-transform: uppercase; }
+    .dmos-foot { width: 100%; border-collapse: collapse; border-top: 1px solid #000000; margin-top: 10px; font-size: 7.5pt; color: #000000; }
+    .dmos-foot td { border: none; vertical-align: middle; padding-top: 5px; }
+    @media print { .no-print { display: none !important; } body { padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="no-print" style="text-align:right;margin-bottom:6px;font-size:8pt;color:#475569;">
+    Use your browser's Print menu (Ctrl+P / Cmd+P) to print or save as PDF.
+  </div>
+
+  <table class="dmos-head">
+    <tr>
+      <td style="width:78px;text-align:left;">
+        {% if left_logo_src %}
+          <img src="{{ left_logo_src }}" alt="Kagawaran ng Edukasyon Seal" style="width:62px;height:62px;object-fit:contain;display:block;">
+        {% endif %}
+      </td>
+      <td style="text-align:center;">
+        <div class="dmos-kicker">Republic of the Philippines</div>
+        <div class="dmos-deped">Department of Education</div>
+        <div style="font-size:7.8pt;font-weight:700;">{{ region }} {% if division %}&bull; {{ division }}{% endif %}{% if district %} &bull; {{ district }}{% endif %}</div>
+        <div class="dmos-title">School Form 1 (SF 1) School Register</div>
+        <div class="dmos-sub">(This replaces Form 1, Master List &amp; STS Form 2-Family Background and Profile)</div>
+      </td>
+      <td style="width:94px;text-align:right;">
+        {% if right_logo_src %}
+          <img src="{{ right_logo_src }}" alt="DepEd Logo" style="width:86px;height:54px;object-fit:contain;display:block;margin-left:auto;">
+        {% endif %}
+      </td>
+    </tr>
+  </table>
+
+  <table class="meta-grid">
+    <tr>
+      <td class="meta-lbl">School ID</td><td>{{ school_id|default:"—" }}</td>
+      <td class="meta-lbl">Region</td><td>{{ region|default:"—" }}</td>
+      <td class="meta-lbl">Division</td><td>{{ division|default:"—" }}</td>
+      <td class="meta-lbl">District</td><td>{{ district|default:"—" }}</td>
+    </tr>
+    <tr>
+      <td class="meta-lbl">School Name</td><td colspan="3"><strong>{{ school_name }}</strong></td>
+      <td class="meta-lbl">School Year</td><td><strong>{{ school_year|default:academic_year }}</strong></td>
+      <td class="meta-lbl">Grade &amp; Section</td><td><strong>{{ grade_level }} - {{ section_name }}</strong></td>
+    </tr>
+  </table>
+
+  <table class="sf1">
+    <thead>
+      <tr>
+        <th rowspan="2">#</th>
+        <th rowspan="2">LRN</th>
+        <th rowspan="2">NAME<br>(Last Name, First Name, Middle Name)</th>
+        <th rowspan="2">Sex<br>(M/F)</th>
+        <th rowspan="2">BIRTH DATE<br>(mm/dd/yyyy)</th>
+        <th rowspan="2">AGE as of 1st Friday June</th>
+        <th rowspan="2">MOTHER TONGUE</th>
+        <th rowspan="2">IP<br>(Ethnic Group)</th>
+        <th rowspan="2">RELIGION</th>
+        <th colspan="4">ADDRESS</th>
+        <th colspan="2">PARENTS</th>
+        <th colspan="2">GUARDIAN<br>(If not Parent)</th>
+        <th rowspan="2">Contact Number of Parent or Guardian</th>
+        <th rowspan="2">REMARKS</th>
+      </tr>
+      <tr>
+        <th>House # / Street / Sitio / Purok</th>
+        <th>Barangay</th>
+        <th>Municipality / City</th>
+        <th>Province</th>
+        <th>Father's Name</th>
+        <th>Mother's Maiden Name</th>
+        <th>Name</th>
+        <th>Relationship</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="group-row"><td colspan="19">MALE</td></tr>
+      {% for r in males %}
+      <tr>
+        <td>{{ forloop.counter }}</td>
+        <td>{{ r.lrn }}</td>
+        <td class="left"><strong>{{ r.name }}</strong></td>
+        <td>M</td>
+        <td>{{ r.birth_date }}</td>
+        <td>{{ r.age }}</td>
+        <td>{{ r.mother_tongue }}</td>
+        <td>{{ r.ethnic_group }}</td>
+        <td>{{ r.religion }}</td>
+        <td class="left">{{ r.house_street_sitio }}</td>
+        <td class="left">{{ r.barangay }}</td>
+        <td class="left">{{ r.municipality_city }}</td>
+        <td class="left">{{ r.province }}</td>
+        <td class="left">{{ r.father_name }}</td>
+        <td class="left">{{ r.mother_maiden_name }}</td>
+        <td class="left">{{ r.guardian_name }}</td>
+        <td>{{ r.guardian_relationship|default:r.guardian_rel }}</td>
+        <td>{{ r.guardian_contact }}</td>
+        <td class="left">{{ r.remarks }}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="19">No male learners enrolled.</td></tr>
+      {% endfor %}
+
+      <tr class="group-row"><td colspan="19">FEMALE</td></tr>
+      {% for r in females %}
+      <tr>
+        <td>{{ forloop.counter }}</td>
+        <td>{{ r.lrn }}</td>
+        <td class="left"><strong>{{ r.name }}</strong></td>
+        <td>F</td>
+        <td>{{ r.birth_date }}</td>
+        <td>{{ r.age }}</td>
+        <td>{{ r.mother_tongue }}</td>
+        <td>{{ r.ethnic_group }}</td>
+        <td>{{ r.religion }}</td>
+        <td class="left">{{ r.house_street_sitio }}</td>
+        <td class="left">{{ r.barangay }}</td>
+        <td class="left">{{ r.municipality_city }}</td>
+        <td class="left">{{ r.province }}</td>
+        <td class="left">{{ r.father_name }}</td>
+        <td class="left">{{ r.mother_maiden_name }}</td>
+        <td class="left">{{ r.guardian_name }}</td>
+        <td>{{ r.guardian_relationship|default:r.guardian_rel }}</td>
+        <td>{{ r.guardian_contact }}</td>
+        <td class="left">{{ r.remarks }}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="19">No female learners enrolled.</td></tr>
+      {% endfor %}
+
+      <tr class="group-row"><td colspan="3">TOTAL MALE</td><td>{{ total_male }}</td><td colspan="15"></td></tr>
+      <tr class="group-row"><td colspan="3">TOTAL FEMALE</td><td>{{ total_female }}</td><td colspan="15"></td></tr>
+      <tr class="total-row"><td colspan="3">COMBINED TOTAL</td><td>{{ total_combined }}</td><td colspan="15"></td></tr>
+    </tbody>
+  </table>
+
+  <table class="bottom-grid">
+    <tbody>
+      <tr>
+        <td style="width:48%;">
+          <table class="legend">
+            <thead>
+              <tr><th colspan="6">List and Code of Indicators under REMARKS column</th></tr>
+              <tr><th>Indicator</th><th>Code</th><th>Required Information</th><th>Indicator</th><th>Code</th><th>Required Information</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Transferred Out</td><td style="text-align:center;">T/O</td><td>Public (P) / Private (PR) School &amp; Date</td><td>CCT Recipient</td><td style="text-align:center;">CCT</td><td>CCT Control # &amp; Effectivity Date</td></tr>
+              <tr><td>Transferred In</td><td style="text-align:center;">T/I</td><td>Public (P) / Private (PR) School &amp; Date</td><td>Balik-Aral</td><td style="text-align:center;">B/A</td><td>Name of school last attended &amp; Year</td></tr>
+              <tr><td>Dropped</td><td style="text-align:center;">DRP</td><td>Reason and Effectivity Date</td><td>Learner w/ Disability</td><td style="text-align:center;">LWD</td><td>Specify condition</td></tr>
+              <tr><td>Late Enrollment</td><td style="text-align:center;">LE</td><td>Reason (beyond 1st Friday of June)</td><td>Accelerated</td><td style="text-align:center;">ACL</td><td>Specify Level &amp; Effectivity Date</td></tr>
+            </tbody>
+          </table>
+        </td>
+        <td style="width:20%;">
+          <table class="legend">
+            <thead>
+              <tr><th>REGISTERED</th><th>BoSY</th><th>EoSY</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>MALE</strong></td><td style="text-align:center;">{{ total_male }}</td><td></td></tr>
+              <tr><td><strong>FEMALE</strong></td><td style="text-align:center;">{{ total_female }}</td><td></td></tr>
+              <tr style="background:#f1f5f9;"><td><strong>TOTAL</strong></td><td style="text-align:center;"><strong>{{ total_combined }}</strong></td><td></td></tr>
+            </tbody>
+          </table>
+        </td>
+        <td style="width:32%;padding-right:0;">
+          <table class="sig-tbl">
+            <tr>
+              <td style="width:50%;"><strong>Prepared by:</strong></td>
+              <td style="width:50%;"><strong>Certified Correct:</strong></td>
+            </tr>
+            <tr>
+              <td class="sig-line">{{ adviser_name|default:"" }}</td>
+              <td class="sig-line">{{ principal_name|default:school_head|default:"" }}</td>
+            </tr>
+            <tr>
+              <td style="text-align:center;font-size:6pt;">(Signature of Adviser over Printed Name)</td>
+              <td style="text-align:center;font-size:6pt;">(Signature of School Head over Printed Name)</td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <table class="dmos-foot">
+    <tr>
+      {% if footer_logo_src %}
+      <td style="width:42px;padding-right:8px;">
+        <img src="{{ footer_logo_src }}" alt="School Logo" style="width:36px;height:36px;object-fit:contain;display:block;">
+      </td>
+      {% endif %}
+      <td style="text-align:left;">
+        <strong>Address:</strong> {{ school_address|default:"—" }}<br>
+        <strong>Contact No.:</strong> {{ school_contact|default:"—" }} &bull; <strong>Email:</strong> {{ school_email|default:"—" }}
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

@@ -1,0 +1,135 @@
+{
+  "name": "frontend",
+  "private": true,
+  "version": "1.0.2",
+  "description": "AttendSure: Geofencing System for Attendance and Loafing Monitoring",
+  "author": "AttendSure",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "eslint .",
+    "preview": "vite preview",
+    "desktop:dev": "node electron/dev-runner.cjs",
+    "desktop:preview": "npm run build && node electron/dev-runner.cjs --preview",
+    "desktop:build": "npm run build && electron-builder --win nsis",
+    "desktop:build:win": "npm run build && electron-builder --win nsis portable",
+    "desktop:build:mac": "npm run build && electron-builder --mac dmg zip",
+    "desktop:build:linux": "npm run build && electron-builder --linux AppImage deb",
+    "desktop:portable": "npm run build && electron-builder --win portable"
+  },
+  "build": {
+    "appId": "ph.attendsure.desktop",
+    "productName": "AttendSure",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "!electron/dev-runner.cjs",
+      "build/icon.png",
+      "build/icon.ico"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "mac": {
+      "category": "public.app-category.education",
+      "icon": "build/icon.png",
+      "hardenedRuntime": true,
+      "extendInfo": {
+        "NSCameraUsageDescription": "AttendSure uses the built-in webcam to scan official student QR ID cards.",
+        "NSLocationWhenInUseUsageDescription": "AttendSure uses location services to display campus boundary coordinates."
+      },
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ]
+    },
+    "linux": {
+      "category": "Education",
+      "icon": "build/icon.png",
+      "maintainer": "AttendSure <admin@attendsure.ph>",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "AttendSure-Portable-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AttendSure",
+      "artifactName": "AttendSure-Setup-${version}.exe"
+    }
+  },
+  "dependencies": {
+    "axios": "^1.20.0",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^3.0.4",
+    "jsqr": "^1.4.0",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^1.49.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/leaflet": "^1.9.22",
+    "@types/node": "^24.19.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-legacy": "^8.2.3",
+    "@vitejs/plugin-react": "^6.1.1",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "eslint": "^10.11.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.7",
+    "globals": "^17.13.0",
+    "terser": "^5.51.2",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.71.0",
+    "vite": "^8.3.1"
+  }
+}
