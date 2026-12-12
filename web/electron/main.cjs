@@ -237,13 +237,27 @@ const STATIC_MIME_TYPES = {
   '.ttf': 'font/ttf',
 };
 
+const DESKTOP_APP_CSP =
+  "default-src 'self' app://attendsure; " +
+  "script-src 'self' 'unsafe-inline' app://attendsure; " +
+  "style-src 'self' 'unsafe-inline' app://attendsure https://fonts.googleapis.com; " +
+  "img-src 'self' app://attendsure data: blob: https://attendsure.app https://www.attendsure.app https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://unpkg.com; " +
+  "font-src 'self' app://attendsure data: https://fonts.gstatic.com; " +
+  "connect-src 'self' app://attendsure https://attendsure.app https://www.attendsure.app https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com; " +
+  "media-src 'self' app://attendsure blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self';";
+
 async function serveLocalDistFile(filePath) {
   const upstream = await net.fetch(pathToFileURL(filePath).toString());
   const ext = path.extname(filePath).toLowerCase();
   const explicitMime = STATIC_MIME_TYPES[ext];
-  if (!explicitMime) return upstream;
   const headers = new Headers(upstream.headers);
-  headers.set('Content-Type', explicitMime);
+  if (explicitMime) {
+    headers.set('Content-Type', explicitMime);
+  }
+  headers.set('X-Content-Type-Options', 'nosniff');
+  if (ext === '.html') {
+    headers.set('Content-Security-Policy', DESKTOP_APP_CSP);
+  }
   return new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,
@@ -479,9 +493,16 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: !app.isPackaged,
       additionalArguments: [`--attendsure-app-version=${app.getVersion()}`],
     },
   });
+
+  if (app.isPackaged) {
+    win.webContents.on('devtools-opened', () => {
+      win.webContents.closeDevTools();
+    });
+  }
 
   win.setMenuBarVisibility(false);
 

@@ -521,6 +521,9 @@ export const TeachersScreen: React.FC = () => {
           style={styles.listFlex}
           data={filtered}
           keyExtractor={(item) => String(item.id)}
+          initialNumToRender={14}
+          maxToRenderPerBatch={12}
+          windowSize={7}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl

@@ -18,18 +18,21 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
   onSyncComplete,
 }) => {
   const { palette, fonts } = useThemeMode();
-  const { isOnline, isSyncing, pendingQrCount, syncNow } = useOfflineSync();
+  const { isOnline, isSyncing, pendingCount, syncNow } = useOfflineSync();
   const styles = useMemo(() => createStyles(palette, fonts), [palette, fonts]);
-  const pendingCount = pendingQrCount;
 
   const isAllSynced = isOnline && !isSyncing && pendingCount === 0;
   const label = isSyncing
-    ? `Syncing ${pendingCount} ${pendingCount === 1 ? 'record' : 'records'}...`
-    : pendingCount > 0
-      ? `Offline — Saved on This Device (${pendingCount} pending)`
-      : isOnline
-        ? 'Online — All Synced'
-        : 'Offline — Saved on This Device (0 pending)';
+    ? `Syncing ${pendingCount} saved ${pendingCount === 1 ? 'record' : 'records'}...`
+    : !isOnline
+      ? compact
+        ? `Offline Mode${pendingCount > 0 ? ` (${pendingCount} saved)` : ' — Saved data'}`
+        : pendingCount > 0
+          ? `Offline Mode — Showing saved data on this device (${pendingCount} queued). Changes will sync automatically when internet returns`
+          : 'Offline Mode — Showing saved data on this device. Changes will sync automatically when internet returns'
+      : pendingCount > 0
+        ? `Online — ${pendingCount} saved ${pendingCount === 1 ? 'record' : 'records'} ready to sync`
+        : 'Online — All Synced';
 
   const containerColors = isSyncing
     ? { bg: palette.surfaceSubtle, border: palette.primary, text: palette.primary }
@@ -73,13 +76,13 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
         )}
         <Text
           style={[styles.labelText, compact && styles.labelTextCompact, { color: containerColors.text }]}
-          numberOfLines={1}
+          numberOfLines={compact ? 1 : 2}
         >
           {label}
         </Text>
       </View>
 
-      {!isSyncing && pendingCount > 0 && (
+      {!isSyncing && pendingCount > 0 && isOnline && (
         <View style={[styles.tapChip, { backgroundColor: palette.surface, borderColor: containerColors.border }]}>
           <Text style={[styles.tapChipText, { color: containerColors.text }]}>Sync Now</Text>
         </View>
@@ -115,9 +118,11 @@ const createStyles = (palette: ThemePalette, fonts: ReturnType<typeof useThemeMo
       flex: 1,
       fontSize: fonts.xs,
       fontWeight: fonts.weight.extrabold,
+      lineHeight: 16,
     },
     labelTextCompact: {
       fontSize: fonts.xs,
+      fontWeight: fonts.weight.bold,
     },
     tapChip: {
       paddingHorizontal: 9,
@@ -126,7 +131,7 @@ const createStyles = (palette: ThemePalette, fonts: ReturnType<typeof useThemeMo
       borderWidth: 1,
     },
     tapChipText: {
-      fontSize: fonts.xxs,
+      fontSize: fonts.xs,
       fontWeight: fonts.weight.extrabold,
     },
   });

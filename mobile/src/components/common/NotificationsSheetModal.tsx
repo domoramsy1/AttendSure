@@ -315,7 +315,7 @@ const createStyles = (palette: ThemePalette, fonts: ReturnType<typeof useThemeMo
   StyleSheet.create({
     backdrop: {
       flex: 1,
-      backgroundColor: 'rgba(15, 23, 42, 0.35)',
+      backgroundColor: palette.modalBackdrop,
       justifyContent: 'flex-start',
       alignItems: 'flex-end',
       paddingHorizontal: 12,

@@ -31,6 +31,7 @@ export interface AttendSureDesktopBridge {
 }
 
 declare global {
+  const __ATTENDSURE_APP_VERSION__: string;
   interface Window {
     readonly attendSureDesktop?: AttendSureDesktopBridge;
   }

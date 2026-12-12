@@ -530,12 +530,13 @@ export const SardoSafetyScreen: React.FC = () => {
 
         {/* SARDO Dropout Early-Warning Class List */}
         <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={[styles.title, { flex: 1 }]}>
+          <View style={{ gap: 8 }}>
+            <Text style={styles.title}>
               SARDO Dropout Early-Warning Class List ({atRiskStudents.length})
             </Text>
             <MobileExportBar
               compact
+              fullWidth
               onPrint={() => void handleSardoRiskExport('print')}
               onExport={(fmt) => void handleSardoRiskExport(fmt)}
               loadingFormat={exportingSardoFmt}

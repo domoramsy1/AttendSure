@@ -155,10 +155,11 @@ export interface GeofenceConfig {
 }
 
 export type PhoneNetworkType = 'WIFI' | 'CELLULAR' | 'NONE' | 'UNKNOWN';
-export type PhoneAppStateType = 'ACTIVE' | 'BACKGROUND' | 'UNKNOWN';
+export type PhoneAppStateType = 'ACTIVE' | 'BACKGROUND' | 'CLOSED' | 'UNKNOWN';
 export type CampusPingSource = 'FOREGROUND' | 'BACKGROUND_TASK' | 'OFFLINE_QUEUE';
 
 export interface CampusPingPayload {
+  client_ping_uuid?: string;
   device_id: string;
   device_model?: string | null;
   latitude: number;
@@ -167,6 +168,7 @@ export interface CampusPingPayload {
   speed_mps?: number | null;
   gps_timestamp_ms: number;
   recorded_at: string;
+  zone_status?: string | null;
   battery_percent?: number | null;
   is_charging?: boolean | null;
   is_low_power_mode?: boolean | null;

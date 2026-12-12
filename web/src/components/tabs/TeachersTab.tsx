@@ -1020,8 +1020,8 @@ export const TeachersTab: React.FC = () => {
       />
 
       <div style={{ ...ui.card, padding: 0, overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+        <div className="as-scroll-x" style={{ overflowX: 'auto' }}>
+          <table className="as-mobile-cards" style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
             <thead>
               <tr>
                 <th style={{ ...ui.th, width: 38, textAlign: 'center' }}>
@@ -1085,7 +1085,7 @@ export const TeachersTab: React.FC = () => {
                   const isPhoneLinked = Boolean(teacher.bound_device_id && teacher.bound_device_id.trim());
                   return (
                     <tr key={teacher.id}>
-                      <td style={{ ...ui.td, textAlign: 'center' }}>
+                      <td data-label="Select" style={{ ...ui.td, textAlign: 'center' }}>
                         <input
                           type="checkbox"
                           aria-label={`Select ${teacher.full_name}`}
@@ -1094,7 +1094,7 @@ export const TeachersTab: React.FC = () => {
                           style={{ cursor: 'pointer' }}
                         />
                       </td>
-                      <td style={ui.td}>
+                      <td data-label="Photo" style={ui.td}>
                         <div
                           style={{
                             width: 38,
@@ -1124,9 +1124,10 @@ export const TeachersTab: React.FC = () => {
                         </div>
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="Employee ID" style={ui.td}>
                         <button
                           type="button"
+                          data-compact="true"
                           onClick={() => void handleCopy(teacher.employee_id, `emp-${teacher.id}`)}
                           title="Copy Employee ID"
                           style={{
@@ -1153,7 +1154,7 @@ export const TeachersTab: React.FC = () => {
                         </button>
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="Full Name" style={ui.td}>
                         <div style={{ fontWeight: fonts.weight.bold, color: tokens.textPrimary }}>
                           {teacher.full_name}
                         </div>
@@ -1174,7 +1175,7 @@ export const TeachersTab: React.FC = () => {
                         )}
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="Position & Dept" style={ui.td}>
                         <div style={{ fontWeight: fonts.weight.semibold, color: tokens.textPrimary }}>
                           {teacher.position || 'Teacher'}
                         </div>
@@ -1183,7 +1184,7 @@ export const TeachersTab: React.FC = () => {
                         </div>
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="Contact" style={ui.td}>
                         <div style={{ fontSize: fonts.size.sm, color: tokens.textPrimary }}>
                           {teacher.email || '—'}
                         </div>
@@ -1192,7 +1193,7 @@ export const TeachersTab: React.FC = () => {
                         </div>
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="Mobile Phone" style={ui.td}>
                         {isPhoneLinked ? (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <span style={ui.badge(tokens.primaryLight, brand.primary)}>
@@ -1202,6 +1203,7 @@ export const TeachersTab: React.FC = () => {
                             {canResetPhoneLock && (
                               <button
                                 type="button"
+                                data-compact="true"
                                 disabled={resettingDeviceId === teacher.id}
                                 onClick={() => handleResetDeviceBinding(teacher)}
                                 title="Unlink current phone so teacher can pair a replacement phone"
@@ -1231,7 +1233,7 @@ export const TeachersTab: React.FC = () => {
                         )}
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="Status" style={ui.td}>
                         <span
                           style={ui.badge(
                             teacher.is_active ? tokens.successLight : tokens.dangerLight,
@@ -1242,7 +1244,7 @@ export const TeachersTab: React.FC = () => {
                         </span>
                       </td>
 
-                      <td style={{ ...ui.td, textAlign: 'right' }}>
+                      <td data-label="Actions" style={{ ...ui.td, textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: 6 }}>
                           <button
                             type="button"

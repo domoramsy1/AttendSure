@@ -50,10 +50,10 @@ BIOMETRIC_PROOF_REPLAY_TTL_SECONDS = 300
 MAX_FOREGROUND_GPS_AGE_SECONDS = 120
 MAX_BACKGROUND_GPS_AGE_SECONDS = 600
 MAX_OFFLINE_GPS_AGE_SECONDS = 86_400
-MAX_FUTURE_GPS_DRIFT_SECONDS = 120
+MAX_FUTURE_GPS_DRIFT_SECONDS = 300
 
 VALID_NETWORK_TYPES = {"WIFI", "CELLULAR", "NONE", "UNKNOWN"}
-VALID_APP_STATES = {"ACTIVE", "BACKGROUND", "UNKNOWN"}
+VALID_APP_STATES = {"ACTIVE", "BACKGROUND", "CLOSED", "UNKNOWN"}
 VALID_PING_SOURCES = {"FOREGROUND", "BACKGROUND_TASK", "OFFLINE_QUEUE"}
 
 
@@ -425,6 +425,13 @@ def _check_existing_teacher_biometric_key(
         raise AppError(
             "INVALID_BIOMETRIC_PROOF",
             "A signed phone unlock proof is required to Time In or Time Out. Please update AttendSure and confirm your phone lock again.",
+            400,
+        )
+
+    if not clean_nonce:
+        raise AppError(
+            "BIOMETRIC_NONCE_REQUIRED",
+            "A single-use check-in code from the school server is required. Please check your connection and confirm your phone lock again.",
             400,
         )
 
@@ -846,6 +853,45 @@ def record_teacher_gps_ping(
     do_checkout = is_checkout or action_str in ("TIME_OUT", "TIME_OUT_AM", "TIME_OUT_PM", "CHECK_OUT")
     do_checkin = is_checkin or action_str in ("TIME_IN", "TIME_IN_AM", "TIME_IN_PM", "CHECK_IN")
     is_auth_action = bool(do_checkin or do_checkout)
+    client_ping_uuid = validated_data.get("client_ping_uuid")
+
+    # Idempotent deduplication for retried live or offline pings
+    if client_ping_uuid and not is_auth_action:
+        existing_ping = (
+            TeacherLocationPing.objects.select_related("boundary")
+            .filter(client_ping_uuid=client_ping_uuid)
+            .first()
+        )
+        if existing_ping:
+            if existing_ping.teacher_id != teacher.id:
+                raise AppError(
+                    "PING_UUID_CONFLICT",
+                    "This location record belongs to a different account.",
+                    409,
+                )
+            existing_local = timezone.localtime(existing_ping.recorded_at)
+            att_state = (
+                TeacherDailyAttendance.objects.filter(
+                    teacher=teacher, attendance_date=timezone.localdate()
+                )
+                .only("time_in", "time_out")
+                .first()
+            )
+            currently_clocked_in = bool(att_state and att_state.time_in and not att_state.time_out)
+            return {
+                "ok": True,
+                "success": True,
+                "saved": False,
+                "already_synced": True,
+                "ping_id": existing_ping.id,
+                "client_ping_uuid": str(client_ping_uuid),
+                "zone_status": existing_ping.zone_status,
+                "distance_meters": round(existing_ping.distance_meters, 1),
+                "is_inside": existing_ping.is_inside,
+                "is_inside_geofence": existing_ping.is_inside,
+                "is_clocked_in": currently_clocked_in,
+                "recorded_at": format_time_12h(existing_local, include_seconds=True),
+            }
 
     telemetry = _extract_phone_telemetry(validated_data)
 
@@ -935,9 +981,14 @@ def record_teacher_gps_ping(
 
     local_now = timezone.localtime(now)
     today = local_now.date()
-    today_start, today_end = local_day_bounds(today)
     ping_local_dt = timezone.localtime(ping_recorded_at)
-    is_same_day_ping = ping_local_dt.date() == today
+    ping_day = ping_local_dt.date()
+    ping_day_start, ping_day_end = local_day_bounds(ping_day)
+    today_start, today_end = local_day_bounds(today)
+    is_same_day_ping = ping_day == today
+    eval_day_start = today_start if is_same_day_ping else ping_day_start
+    eval_day_end = today_end if is_same_day_ping else ping_day_end
+    should_eval_timeline = is_same_day_ping or telemetry["ping_source"] == "OFFLINE_QUEUE"
 
     # Fetch the teacher's latest saved ping once to catch sudden indoor GPS jumps
     last_ping = (
@@ -1007,7 +1058,7 @@ def record_teacher_gps_ping(
 
         daily_att = (
             TeacherDailyAttendance.objects.select_for_update()
-            .filter(teacher=teacher, attendance_date=today)
+            .filter(teacher=teacher, attendance_date=today if is_auth_action else ping_day)
             .first()
         )
         is_clocked_in = bool(daily_att and daily_att.time_in and not daily_att.time_out)
@@ -1060,15 +1111,15 @@ def record_teacher_gps_ping(
             zone_status = "INSIDE"
         elif has_active_pass:
             zone_status = "AUTHORIZED_OUTSIDE"
-        elif was_on_duty_at_ping and is_same_day_ping:
+        elif was_on_duty_at_ping and should_eval_timeline:
             existing_open = (
                 LoafingIncident.objects.select_related("trigger_ping")
                 .filter(
                     incident_type="TEACHER_OUTSIDE_GEOFENCE",
                     teacher=teacher,
                     status="OPEN",
-                    detected_at__gte=today_start,
-                    detected_at__lt=today_end,
+                    detected_at__gte=eval_day_start,
+                    detected_at__lt=eval_day_end,
                 )
                 .only("id", "trigger_ping_id", "trigger_ping__recorded_at")
                 .first()
@@ -1079,7 +1130,7 @@ def record_teacher_gps_ping(
                 last_safe_at = (
                     TeacherLocationPing.objects.filter(
                         teacher=teacher,
-                        recorded_at__gte=today_start,
+                        recorded_at__gte=eval_day_start,
                         recorded_at__lte=ping_recorded_at,
                         zone_status__in=["INSIDE", "AUTHORIZED_OUTSIDE"],
                     )
@@ -1087,7 +1138,7 @@ def record_teacher_gps_ping(
                     .values_list("recorded_at", flat=True)
                     .first()
                 )
-                recheckin_cache_key = f"campus:recheckin_at:{teacher.id}:{today}"
+                recheckin_cache_key = f"campus:recheckin_at:{teacher.id}:{ping_day}"
                 recheckin_at = cache.get(recheckin_cache_key)
                 applicable_recheckin = (
                     recheckin_at
@@ -1096,7 +1147,7 @@ def record_teacher_gps_ping(
                 )
                 streak_cutoff = max(
                     dt
-                    for dt in (today_start, daily_att.time_in, last_safe_at, applicable_recheckin)
+                    for dt in (eval_day_start, daily_att.time_in, last_safe_at, applicable_recheckin)
                     if dt is not None
                 )
                 first_outside_at = (
@@ -1128,24 +1179,46 @@ def record_teacher_gps_ping(
         lat_dec = Decimal(f"{float(validated_data['latitude']):.6f}")
         lng_dec = Decimal(f"{float(validated_data['longitude']):.6f}")
 
-        ping = TeacherLocationPing.objects.create(
-            teacher=teacher,
-            boundary=boundary,
-            latitude=lat_dec,
-            longitude=lng_dec,
-            accuracy_meters=float(raw_acc) if raw_acc is not None else 0.0,
-            zone_status=zone_status,
-            device_id=device_id,
-            device_model=telemetry["device_model"],
-            battery_percent=telemetry["battery_percent"],
-            is_charging=telemetry["is_charging"],
-            is_low_power_mode=telemetry["is_low_power_mode"],
-            network_type=telemetry["network_type"],
-            is_gps_enabled=telemetry["is_gps_enabled"],
-            app_state=telemetry["app_state"],
-            ping_source=telemetry["ping_source"],
-            recorded_at=ping_recorded_at,
-        )
+        try:
+            with transaction.atomic():
+                ping = TeacherLocationPing.objects.create(
+                    client_ping_uuid=client_ping_uuid if not is_auth_action else None,
+                    teacher=teacher,
+                    boundary=boundary,
+                    latitude=lat_dec,
+                    longitude=lng_dec,
+                    accuracy_meters=float(raw_acc) if raw_acc is not None else 0.0,
+                    zone_status=zone_status,
+                    device_id=device_id,
+                    device_model=telemetry["device_model"],
+                    battery_percent=telemetry["battery_percent"],
+                    is_charging=telemetry["is_charging"],
+                    is_low_power_mode=telemetry["is_low_power_mode"],
+                    network_type=telemetry["network_type"],
+                    is_gps_enabled=telemetry["is_gps_enabled"],
+                    app_state=telemetry["app_state"],
+                    ping_source=telemetry["ping_source"],
+                    recorded_at=ping_recorded_at,
+                )
+        except IntegrityError:
+            if client_ping_uuid:
+                dup = TeacherLocationPing.objects.filter(
+                    client_ping_uuid=client_ping_uuid, teacher=teacher
+                ).first()
+                if dup:
+                    return {
+                        "ok": True,
+                        "success": True,
+                        "saved": False,
+                        "already_synced": True,
+                        "ping_id": dup.id,
+                        "client_ping_uuid": str(client_ping_uuid),
+                        "zone_status": dup.zone_status,
+                        "is_inside": dup.is_inside,
+                        "is_inside_geofence": dup.is_inside,
+                        "is_clocked_in": is_clocked_in,
+                    }
+            raise
 
         # Any valid ping reaching the server confirms phone connection is back
         LoafingIncident.objects.filter(
@@ -1157,7 +1230,7 @@ def record_teacher_gps_ping(
         ).update(status="RETURNED", resolved_at=now)
 
         incident_id = None
-        if is_same_day_ping and zone_status == "LOAFING_ALERT":
+        if should_eval_timeline and zone_status == "LOAFING_ALERT":
             if existing_open:
                 if (
                     existing_open.trigger_ping_id is None
@@ -1174,7 +1247,7 @@ def record_teacher_gps_ping(
                         TeacherLocationPing.objects.filter(
                             teacher=teacher,
                             recorded_at__gt=ping_recorded_at,
-                            recorded_at__lt=today_end,
+                            recorded_at__lt=eval_day_end,
                             zone_status="INSIDE",
                         )
                         .order_by("recorded_at")
@@ -1190,7 +1263,7 @@ def record_teacher_gps_ping(
                     remarks=f"Location recorded {round(gps['distance_meters'] or 0)}m outside {boundary.campus_name} while timed in on duty without an official exit pass.",
                 )
                 incident_id = inc.id
-        elif is_same_day_ping and (zone_status == "INSIDE" or (do_checkout and gps["is_inside"])):
+        elif should_eval_timeline and (zone_status == "INSIDE" or (do_checkout and gps["is_inside"])):
             resolved_ts = (
                 ping_recorded_at if telemetry["ping_source"] == "OFFLINE_QUEUE" else now
             )
@@ -1198,8 +1271,8 @@ def record_teacher_gps_ping(
                 incident_type="TEACHER_OUTSIDE_GEOFENCE",
                 teacher=teacher,
                 status="OPEN",
-                detected_at__gte=today_start,
-                detected_at__lt=today_end,
+                detected_at__gte=eval_day_start,
+                detected_at__lt=eval_day_end,
                 detected_at__lte=ping_recorded_at,
             ).update(status="RETURNED", resolved_at=resolved_ts)
 
@@ -1295,6 +1368,7 @@ def record_teacher_gps_ping(
         "saved": True,
         "ignored": False,
         "ping_id": ping.id,
+        "client_ping_uuid": str(ping.client_ping_uuid) if ping.client_ping_uuid else None,
         "zone_status": zone_status,
         "is_inside": bool(gps["is_inside"]),
         "is_inside_geofence": bool(gps["is_inside"]),
@@ -1308,6 +1382,103 @@ def record_teacher_gps_ping(
         "just_enrolled_biometric": just_enrolled_biometric,
         "recorded_at": recorded_time_12h,
         "message": reply_message,
+    }
+
+
+def _offline_ping_sort_key(item: dict) -> float:
+    raw_rec = item.get("recorded_at")
+    if isinstance(raw_rec, datetime):
+        aware = raw_rec if timezone.is_aware(raw_rec) else timezone.make_aware(raw_rec, dt_timezone.utc)
+        return aware.timestamp() * 1000.0
+    gps_ts = item.get("gps_timestamp_ms")
+    if gps_ts is not None and not isinstance(gps_ts, bool):
+        try:
+            return float(gps_ts)
+        except (TypeError, ValueError):
+            pass
+    return 0.0
+
+
+def sync_offline_teacher_pings(
+    *,
+    user,
+    pings_data: list[dict],
+    header_device_id: str = "",
+    now_override=None,
+    request=None,
+) -> dict:
+    """
+    Chronologically uploads queued offline campus GPS telemetry pings with UUID deduplication
+    and full server-side geofence/grace-window/loafing timeline evaluation.
+    """
+    teacher = resolve_teacher_for_user(user)
+    if not teacher:
+        raise AppError("NO_TEACHER_PROFILE", "No active teacher profile is linked to this account.", 403)
+
+    ordered = sorted(pings_data, key=_offline_ping_sort_key)
+    synced_count = 0
+    already_synced_count = 0
+    rejected_count = 0
+    results: list[dict] = []
+    latest_clocked_in: bool | None = None
+
+    for raw_item in ordered:
+        item = dict(raw_item)
+        item["action"] = "PING"
+        item["ping_source"] = "OFFLINE_QUEUE"
+        ping_uuid = item.get("client_ping_uuid")
+        uuid_str = str(ping_uuid) if ping_uuid else None
+
+        try:
+            res = record_teacher_gps_ping(
+                user=user,
+                validated_data=item,
+                header_device_id=header_device_id,
+                is_checkin=False,
+                is_checkout=False,
+                now_override=now_override,
+                request=request,
+            )
+            if "is_clocked_in" in res:
+                latest_clocked_in = bool(res["is_clocked_in"])
+            if res.get("already_synced"):
+                already_synced_count += 1
+                results.append(
+                    {
+                        "client_ping_uuid": uuid_str,
+                        "status": "already_synced",
+                        "zone_status": res.get("zone_status"),
+                    }
+                )
+            else:
+                synced_count += 1
+                results.append(
+                    {
+                        "client_ping_uuid": uuid_str,
+                        "status": "synced",
+                        "ignored": bool(res.get("ignored")),
+                        "zone_status": res.get("zone_status"),
+                        "loafing_incident_id": res.get("loafing_incident_id"),
+                    }
+                )
+        except AppError as exc:
+            rejected_count += 1
+            results.append(
+                {
+                    "client_ping_uuid": uuid_str,
+                    "status": "rejected",
+                    "error_code": exc.error_code,
+                    "reason": exc.message,
+                }
+            )
+
+    return {
+        "ok": True,
+        "synced_count": synced_count,
+        "already_synced_count": already_synced_count,
+        "rejected_count": rejected_count,
+        "is_clocked_in": latest_clocked_in,
+        "results": results,
     }
 
 
@@ -1992,8 +2163,6 @@ def reject_manual_time_log(
 
 @transaction.atomic
 def cancel_manual_time_log(*, request, log_request: ManualTimeLogRequest) -> None:
-    from common.permissions import is_school_leader
-
     locked_req = (
         ManualTimeLogRequest.objects.select_for_update(of=("self",))
         .select_related("teacher", "teacher__user")
@@ -2009,8 +2178,12 @@ def cancel_manual_time_log(*, request, log_request: ManualTimeLogRequest) -> Non
         (own_teacher and log_request.teacher_id == own_teacher.id)
         or log_request.submitted_by_id == request.user.id
     )
-    if not (is_owner or is_school_leader(request.user)):
-        raise AppError("FORBIDDEN", "You cannot cancel another teacher's manual time log.", 403)
+    if not is_owner:
+        raise AppError(
+            "FORBIDDEN",
+            "Only the teacher who submitted this manual time log can cancel it. School leaders should approve or reject it with a review remark instead.",
+            403,
+        )
 
     if log_request.status != "PENDING":
         raise AppError(

@@ -9,16 +9,22 @@ import { apiClient } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { getFriendlyErrorMessage } from '../constants/theme';
 import {
+  formatManilaIsoTimestamp,
   formatTime12h,
   getServerNow,
   toServerSyncedTimestampMs,
 } from '../utils/formatters';
+import {
+  computeLocalZoneStatus,
+  generatePingUuid,
+  readCachedCampusBoundary,
+} from './backgroundLocation';
 import { getOrCreateDeviceUuid, getHardwareDeviceUuid } from './deviceService';
 import {
   enqueueOfflineHeartbeat,
   QueuedCampusPingPayload,
 } from './offlineQueue';
-import type { CampusPingResponse } from '../types';
+import type { CampusPingResponse, PhoneAppStateType, PhoneNetworkType } from '../types';
 
 function getBatteryModule(): typeof BatteryType | null {
   try {
@@ -44,7 +50,7 @@ export function resetTelemetryState(): void {
   lastSentTimestamp = 0;
   livePingRateLimitedUntil = 0;
 }
-export const ADAPTIVE_PING_INTERVAL_MS = 45000;
+export const ADAPTIVE_PING_INTERVAL_MS = 150000; // 2.5 minutes (battery-saving duty telemetry)
 const MIN_FORCED_PING_GAP_MS = 10000;
 
 export { getOrCreateDeviceUuid, getHardwareDeviceUuid };
@@ -66,9 +72,9 @@ export interface PhoneHealthSnapshot {
   battery_percent: number | null;
   is_charging: boolean | null;
   is_low_power_mode: boolean | null;
-  network_type: 'WIFI' | 'CELLULAR' | 'NONE' | 'UNKNOWN';
+  network_type: PhoneNetworkType;
   is_gps_enabled: boolean;
-  app_state: 'ACTIVE' | 'BACKGROUND' | 'UNKNOWN';
+  app_state: PhoneAppStateType;
 }
 
 export const getRealDeviceModel = (): string | null => {
@@ -203,7 +209,7 @@ export const sendLiveHeartbeat = async (
   if (now < livePingRateLimitedUntil) {
     return { zone_status: 'THROTTLED' };
   }
-  const minGap = force ? MIN_FORCED_PING_GAP_MS : Math.max(0, ADAPTIVE_PING_INTERVAL_MS - 2000);
+  const minGap = force ? MIN_FORCED_PING_GAP_MS : Math.max(0, ADAPTIVE_PING_INTERVAL_MS - 5000);
   if (lastSentTimestamp !== 0 && now - lastSentTimestamp < minGap) {
     return { zone_status: 'THROTTLED' };
   }
@@ -236,7 +242,9 @@ export const sendLiveHeartbeat = async (
     }
     let loc: Location.LocationObject | null = null;
     try {
-      loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      loc = await Location.getCurrentPositionAsync({
+        accuracy: force ? Location.Accuracy.High : Location.Accuracy.Balanced,
+      });
     } catch {
       loc = await Location.getLastKnownPositionAsync({
         maxAge: 120000,
@@ -280,24 +288,45 @@ export const sendLiveHeartbeat = async (
     );
   }
 
-  const [hardwareUuid, phoneHealth] = await Promise.all([
-    getHardwareDeviceUuid(),
+  const [hardwareUuid, phoneHealth, cachedBoundary] = await Promise.all([
+    getHardwareDeviceUuid().catch(() => ''),
     collectCurrentPhoneHealth(),
+    readCachedCampusBoundary().catch(() => null),
   ]);
 
   const syncedGpsTimestampMs = toServerSyncedTimestampMs(gpsTimestampMs);
+  const roundedLat = Number(lat.toFixed(6));
+  const roundedLng = Number(lng.toFixed(6));
+  const roundedAcc = acc !== null && Number.isFinite(acc) ? Number(acc.toFixed(1)) : null;
+  const localZoneStatus = computeLocalZoneStatus(roundedLat, roundedLng, roundedAcc, cachedBoundary);
+
   const pingPayload = {
-    latitude: Number(lat.toFixed(6)),
-    longitude: Number(lng.toFixed(6)),
-    accuracy_meters: acc !== null && Number.isFinite(acc) ? Number(acc.toFixed(1)) : null,
+    client_ping_uuid: generatePingUuid(),
+    latitude: roundedLat,
+    longitude: roundedLng,
+    accuracy_meters: roundedAcc,
     speed_mps: speedMps,
     gps_timestamp_ms: syncedGpsTimestampMs,
     device_id: hardwareUuid,
+    zone_status: localZoneStatus,
     is_mock_location: false,
     ping_source: 'FOREGROUND' as const,
-    recorded_at: new Date(syncedGpsTimestampMs).toISOString(),
+    recorded_at: formatManilaIsoTimestamp(syncedGpsTimestampMs),
     ...phoneHealth,
   };
+
+  // When phone has no Wi-Fi or mobile data, save immediately to local offline queue with zero wait
+  if (phoneHealth.network_type === 'NONE') {
+    const offlinePayload: QueuedCampusPingPayload = {
+      ...pingPayload,
+      ping_source: 'OFFLINE_QUEUE',
+    };
+    await enqueueOfflineHeartbeat(offlinePayload);
+    return {
+      isQueuedOffline: true,
+      zone_status: localZoneStatus === 'INSIDE' ? 'INSIDE' : undefined,
+    };
+  }
 
   try {
     const res = await apiClient.post<CampusPingResponse>(ENDPOINTS.CAMPUS_PING, pingPayload, {

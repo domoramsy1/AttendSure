@@ -10,11 +10,21 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
-from apps.accounts.selectors import get_teacher_enrollment_ids, resolve_teacher_for_user
+from apps.accounts.selectors import (
+    get_dept_head_section_ids,
+    get_teacher_enrollment_ids,
+    resolve_teacher_for_user,
+)
 from common.audit import AuditedModelViewSet, record_audit_log
 from common.cache_utils import bump_cache_version
 from common.exceptions import AppError
-from common.permissions import IsSchoolLeader, IsTeacherOrLeader, is_school_leader
+from common.permissions import (
+    IsSchoolLeader,
+    IsTeacherOrLeader,
+    is_admin_or_principal,
+    is_department_head,
+    is_school_leader,
+)
 from common.validators import parse_positive_int, require_json_object
 from .loafing_detector import detect_daily_student_loafing
 from .models import ClassAttendance, DailyAttendance
@@ -236,29 +246,42 @@ class ClassAttendanceView(APIView):
         if not existing:
             return Response({"error": "Attendance record not found."}, status=status.HTTP_404_NOT_FOUND)
 
-        if not is_school_leader(request.user):
+        if not is_admin_or_principal(request.user):
             teacher = resolve_teacher_for_user(request.user)
-            is_adviser = bool(
-                teacher
-                and existing.enrollment
-                and existing.enrollment.section
-                and existing.enrollment.section.adviser_id == teacher.id
-            )
-            is_period_teacher = bool(
-                teacher
-                and existing.class_period
-                and existing.class_period.teacher_id == teacher.id
-            )
-            if (
-                not teacher
-                or not teacher.can_handle_classes
-                or existing.enrollment_id not in get_teacher_enrollment_ids(teacher)
-                or not (is_adviser or is_period_teacher)
-            ):
-                return Response(
-                    {"error": "You can only remove attendance for your own class period or advisory section."},
-                    status=status.HTTP_403_FORBIDDEN,
+            if is_department_head(request.user):
+                dept_sec_ids = get_dept_head_section_ids(teacher) if teacher else set()
+                enr_sec_id = (
+                    existing.enrollment.section_id
+                    if (existing.enrollment and existing.enrollment.section_id)
+                    else None
                 )
+                if not teacher or enr_sec_id not in dept_sec_ids:
+                    return Response(
+                        {"error": "You can only remove attendance for classes inside your department."},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+            else:
+                is_adviser = bool(
+                    teacher
+                    and existing.enrollment
+                    and existing.enrollment.section
+                    and existing.enrollment.section.adviser_id == teacher.id
+                )
+                is_period_teacher = bool(
+                    teacher
+                    and existing.class_period
+                    and existing.class_period.teacher_id == teacher.id
+                )
+                if (
+                    not teacher
+                    or not teacher.can_handle_classes
+                    or existing.enrollment_id not in get_teacher_enrollment_ids(teacher)
+                    or not (is_adviser or is_period_teacher)
+                ):
+                    return Response(
+                        {"error": "You can only remove attendance for your own class period or advisory section."},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
 
         enr_id = existing.enrollment_id
         att_date = existing.attendance_date
@@ -326,9 +349,13 @@ class AssignedClassListView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsTeacherOrLeader]
 
     def get(self, request):
-        view_all = str(request.query_params.get("mode", "")).lower() == "all"
-        mine_only = str(request.query_params.get("mine_only", "")).lower() in ("1", "true", "yes")
-        summary_only = str(request.query_params.get("summary", "")).lower() in ("1", "true", "yes")
+        view_all = (
+            str(request.query_params.get("mode", "")).strip().lower() == "all"
+            or str(request.query_params.get("scope", "")).strip().lower() == "all"
+            or str(request.query_params.get("view_all", "")).strip().lower() in ("1", "true", "yes")
+        )
+        mine_only = str(request.query_params.get("mine_only", "")).strip().lower() in ("1", "true", "yes")
+        summary_only = str(request.query_params.get("summary", "")).strip().lower() in ("1", "true", "yes")
         return Response(
             get_assigned_classes_with_class_lists(
                 user=request.user,
@@ -357,7 +384,12 @@ class AdviserMatrixView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsTeacherOrLeader]
 
     def get(self, request):
-        sec_id = _parse_optional_int(request.query_params.get("section_id"))
+        sec_id = _parse_optional_int_strict(request.query_params.get("section_id"), "section_id")
+        view_all = (
+            str(request.query_params.get("scope", "")).strip().lower() in ("all", "all_sections")
+            or str(request.query_params.get("mode", "")).strip().lower() == "all"
+            or str(request.query_params.get("view_all", "")).strip().lower() in ("1", "true", "yes")
+        )
         date_str = request.query_params.get("date")
         target_date = None
         if date_str:
@@ -373,6 +405,7 @@ class AdviserMatrixView(APIView):
                 user=request.user,
                 section_id=sec_id,
                 target_date=target_date,
+                view_all=view_all,
                 request=request,
             )
         )
@@ -409,17 +442,21 @@ class ExitPassViewSet(AuditedModelViewSet):
                 "You cannot edit or remove your own approved official locator slip. Ask another school leader to update it.",
                 403,
             )
-        if is_school_leader(user):
-            return
-        own_teacher = resolve_teacher_for_user(user)
-        if instance.issued_by_id != user.id and (not own_teacher or instance.teacher_id != own_teacher.id):
-            raise AppError("FORBIDDEN", "You can only edit or remove exit passes you issued.", 403)
-        if instance.is_cancelled and instance.pass_scope == "TEACHER":
+        if (
+            instance.is_cancelled
+            and instance.pass_scope == "TEACHER"
+            and not getattr(user, "is_superuser", False)
+        ):
             raise AppError(
                 "PASS_LOCKED",
                 "Cancelled or declined official locator slips cannot be deleted.",
                 403,
             )
+        if is_school_leader(user):
+            return
+        own_teacher = resolve_teacher_for_user(user)
+        if instance.issued_by_id != user.id and (not own_teacher or instance.teacher_id != own_teacher.id):
+            raise AppError("FORBIDDEN", "You can only edit or remove exit passes you issued.", 403)
         if instance.is_cancelled and not is_delete:
             raise AppError("PASS_LOCKED", "Cancelled exit passes cannot be modified.", 400)
         if instance.pass_scope == "TEACHER" and instance.is_approved:

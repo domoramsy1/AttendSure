@@ -46,6 +46,7 @@ import {
   Maximize2,
   History,
   MapPin,
+  Smartphone,
 } from 'lucide-react';
 
 export type { AuditRecord, GeofenceOverviewData, TeacherBoundaryStatus };
@@ -297,10 +298,66 @@ export const GeofenceTab: React.FC = () => {
     if (activeScreen !== 'LIVE_MAP' || !mapContainerRef.current) return;
     if (lat === null || lng === null) return;
 
-    const getTileUrl = (layer: 'streets' | 'satellite') =>
-      layer === 'satellite'
-        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const ROAD_TILE_PROVIDERS: Array<{ url: string; attribution: string; subdomains?: string }> = [
+      {
+        url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        attribution: '&copy; OpenStreetMap contributors',
+      },
+      {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+        attribution: 'Tiles &copy; Esri &mdash; OpenStreetMap contributors',
+      },
+      {
+        url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+        attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+        subdomains: 'abcd',
+      },
+    ];
+
+    const createTileLayerForMode = (
+      map: L.Map,
+      layer: 'streets' | 'satellite',
+      roadProviderIndex = 0
+    ): L.TileLayer & { _layerType?: string } => {
+      if (layer === 'satellite') {
+        const satLayer = L.tileLayer(
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          {
+            maxZoom: 19,
+            attribution: 'Tiles &copy; Esri',
+          }
+        ).addTo(map) as L.TileLayer & { _layerType?: string };
+        satLayer._layerType = 'satellite';
+        return satLayer;
+      }
+
+      const provider = ROAD_TILE_PROVIDERS[roadProviderIndex] || ROAD_TILE_PROVIDERS[0];
+      let errorCount = 0;
+      let failedOver = false;
+      const roadLayer = L.tileLayer(provider.url, {
+        maxZoom: 19,
+        attribution: provider.attribution,
+        ...(provider.subdomains ? { subdomains: provider.subdomains } : {}),
+      }).addTo(map) as L.TileLayer & { _layerType?: string };
+      roadLayer._layerType = 'streets';
+
+      if (roadProviderIndex + 1 < ROAD_TILE_PROVIDERS.length) {
+        roadLayer.on('tileerror', () => {
+          errorCount += 1;
+          if (!failedOver && errorCount >= 2 && tileLayerRef.current === roadLayer) {
+            failedOver = true;
+            try {
+              map.removeLayer(roadLayer);
+            } catch {
+              // ignore removal race
+            }
+            tileLayerRef.current = createTileLayerForMode(map, 'streets', roadProviderIndex + 1);
+          }
+        });
+      }
+
+      return roadLayer;
+    };
 
     if (mapInstanceRef.current && mapInstanceRef.current.getContainer() !== mapContainerRef.current) {
       try {
@@ -329,12 +386,7 @@ export const GeofenceTab: React.FC = () => {
         zoomControl: true,
       });
 
-      const tileLayer = L.tileLayer(getTileUrl(mapLayer), {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap contributors',
-      }).addTo(map) as L.TileLayer & { _layerType?: string };
-      tileLayer._layerType = mapLayer;
-      tileLayerRef.current = tileLayer;
+      tileLayerRef.current = createTileLayerForMode(map, mapLayer, 0);
 
       userMarkersLayerRef.current = L.layerGroup().addTo(map);
       mapInstanceRef.current = map;
@@ -355,11 +407,16 @@ export const GeofenceTab: React.FC = () => {
 
     if (tileLayerRef.current && tileLayerRef.current._layerType !== mapLayer) {
       currentMap.removeLayer(tileLayerRef.current);
-      const nextTile = L.tileLayer(getTileUrl(mapLayer), { maxZoom: 19 }).addTo(currentMap) as L.TileLayer & {
-        _layerType?: string;
-      };
-      nextTile._layerType = mapLayer;
-      tileLayerRef.current = nextTile;
+      tileLayerRef.current = createTileLayerForMode(currentMap, mapLayer, 0);
+      currentMap.invalidateSize();
+    }
+
+    let containerObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
+      containerObserver = new ResizeObserver(() => {
+        mapInstanceRef.current?.invalidateSize();
+      });
+      containerObserver.observe(mapContainerRef.current);
     }
 
     const safeCampusTitle = escapeHtml(
@@ -451,6 +508,9 @@ export const GeofenceTab: React.FC = () => {
         }
       }
     }
+    return () => {
+      containerObserver?.disconnect();
+    };
   }, [activeScreen, lat, lng, radius, mapLayer, isAdmin, geoData?.campus_name, geoData?.name, school?.school_name]);
 
   useEffect(() => {
@@ -932,6 +992,27 @@ export const GeofenceTab: React.FC = () => {
         </div>
       </div>
 
+      {/* Mobile Browser Hardware Notice: Teacher Check-In requires installed Mobile App */}
+      <div
+        className="as-mobile-only-banner"
+        style={{
+          ...ui.subtleBox,
+          backgroundColor: tokens.primaryLight,
+          borderColor: brand.primary,
+          alignItems: 'flex-start',
+          gap: 10,
+          padding: '12px 14px',
+        }}
+      >
+        <Smartphone size={18} color={brand.primary} style={{ flexShrink: 0, marginTop: 2 }} />
+        <div style={{ fontSize: '0.78rem', lineHeight: 1.45, color: tokens.textPrimary }}>
+          <strong style={{ display: 'block', color: brand.primary, marginBottom: 2 }}>
+            Teacher Check-In Uses the AttendSure Mobile App
+          </strong>
+          Teacher on-device face/phone-lock verification and campus GPS boundary check-in (with 1-to-1 phone binding) require the installed <strong>AttendSure Mobile App</strong> on the teacher&apos;s registered phone. Classroom Student QR Scanning works directly here in your mobile browser over HTTPS.
+        </div>
+      </div>
+
       {/* VIEW 1: LIVE MAP + BOUNDARY SETTINGS + LIVE TEACHERS TABLE */}
       <div style={{ display: activeScreen === 'LIVE_MAP' ? 'flex' : 'none', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 12 }}>
@@ -939,7 +1020,7 @@ export const GeofenceTab: React.FC = () => {
             label="ONLINE TEACHERS"
             value={geoData?.online_users_count ?? 0}
             valueColor={brand.success}
-            helpText="Active in app within last 5 min"
+            helpText="Active in app within last 6 min"
             badge={<Wifi size={18} color={brand.success} />}
           />
           <StatsCard

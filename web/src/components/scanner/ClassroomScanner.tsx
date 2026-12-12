@@ -16,6 +16,11 @@ import { isSafeImageUrl } from '../../theme/tokens';
 import { formatDayOfWeekLabel, periodRunsToday } from '../../utils/scheduleAlarms';
 import { formatTime12h, getManilaParts, getServerNow } from '../../utils/timeFormat';
 import {
+  playSoundFeedback,
+  unlockSoundEffectsAudio,
+  useSoundEffectsSetting,
+} from '../../utils/soundFeedback';
+import {
   enqueueDesktopOfflineScan,
   generateClientEventId,
   loadCachedDesktopClassLists,
@@ -25,6 +30,8 @@ import {
   type CachedDesktopClassPeriod,
 } from '../../utils/offlineSync';
 import { ProfileAvatar } from '../common/ProfileAvatar';
+import { ControlSwitch } from '../ui/ControlSwitch';
+import { getCurrentUserFromStorage, isSchoolLeader } from '../../utils/permissions';
 import {
   Camera,
   QrCode,
@@ -52,6 +59,7 @@ export interface ScannedStudent {
 interface ClassPeriodOption {
   id: number;
   schedule_id?: number | null;
+  section_id?: number | null;
   is_homeroom_fallback?: boolean;
   name: string;
   grade_level: string;
@@ -100,61 +108,6 @@ const SCAN_CANVAS_HEIGHT = 300;
 const SCAN_INTERVAL_MS = 66; // ~15 FPS continuous auto-scanner
 const PREFERRED_CAMERA_KEY = 'attendsure_preferred_camera_id';
 
-let sharedAudioCtx: AudioContext | null = null;
-const getSharedAudioContext = (): AudioContext | null => {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
-      sharedAudioCtx = new AudioCtx();
-    }
-    if (sharedAudioCtx.state === 'suspended') {
-      void sharedAudioCtx.resume().catch(() => {});
-    }
-    return sharedAudioCtx;
-  } catch {
-    return null;
-  }
-};
-
-const playFeedbackChime = (type: 'SUCCESS' | 'WARNING' | 'ERROR') => {
-  try {
-    const ctx = getSharedAudioContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    const playTone = (freq: number, startOffset: number, duration: number, wave: OscillatorType, vol = 0.11) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = wave;
-      osc.frequency.setValueAtTime(freq, now + startOffset);
-      gain.gain.setValueAtTime(vol, now + startOffset);
-      gain.gain.exponentialRampToValueAtTime(0.008, now + startOffset + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + startOffset);
-      osc.stop(now + startOffset + duration);
-    };
-
-    if (type === 'SUCCESS') {
-      // Friendly two-note ascending chime
-      playTone(880, 0, 0.11, 'sine', 0.11);
-      playTone(1318, 0.09, 0.16, 'sine', 0.11);
-    } else if (type === 'WARNING') {
-      // Soft double mid-tone for already-scanned duplicate
-      playTone(520, 0, 0.1, 'triangle', 0.1);
-      playTone(520, 0.13, 0.1, 'triangle', 0.1);
-    } else {
-      // Gentle low buzz for invalid / wrong-section QR
-      playTone(230, 0, 0.24, 'sawtooth', 0.08);
-    }
-  } catch {
-    // Browser autoplay policy blocked audio
-  }
-};
-
 const MAX_QR_INPUT_LENGTH = 256;
 const sanitizeQrInput = (raw: string): string =>
   String(raw || '')
@@ -171,6 +124,9 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
   const { showAlert } = useAlert();
   const { isOnline, isSyncing: syncingOffline, pendingCount, syncNow } = useDesktopSyncStatus(isServerOnline);
 
+  const currentUser = useMemo(() => getCurrentUserFromStorage(), []);
+  const canSwitchScope = isSchoolLeader(currentUser);
+  const [scannerScope, setScannerScope] = useState<'MY_CLASSES' | 'ALL_CLASSES'>('MY_CLASSES');
   const todayJsDay = useMemo(() => getManilaParts(getServerNow()).dayOfWeek, []);
 
   const warmPeriods = useMemo(() => {
@@ -189,7 +145,7 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
     return prioritizePeriodsForToday(valid, todayJsDay);
   }, [todayJsDay]);
 
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const { soundEffectsEnabled: soundEnabled, toggleSoundEffects } = useSoundEffectsSetting();
   const [loading, setLoading] = useState(false);
   const [manualQrInput, setManualQrInput] = useState('');
   const [cameraRestartKey, setCameraRestartKey] = useState(0);
@@ -216,6 +172,11 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
     const rawId = selectedPeriod.schedule_id ?? selectedPeriod.id;
     return rawId && rawId > 0 ? rawId : null;
   }, [selectedPeriod]);
+  const selectedSectionId = useMemo<number | null>(() => {
+    if (!selectedPeriod) return null;
+    const secId = Number(selectedPeriod.section_id || 0);
+    return secId > 0 ? secId : null;
+  }, [selectedPeriod]);
   const [activeStudent, setActiveStudent] = useState<ScannedStudent | null>(null);
   const [sessionList, setSessionList] = useState<ScannedStudent[]>([]);
   const [cameraMessage, setCameraMessage] = useState<string | null>(null);
@@ -239,7 +200,9 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
 
   useEffect(() => {
     const controller = new AbortController();
-    refreshDesktopClassListCache(controller.signal)
+    refreshDesktopClassListCache(controller.signal, {
+      mode: canSwitchScope && scannerScope === 'ALL_CLASSES' ? 'all' : 'mine',
+    })
       .then((cachedList: CachedDesktopClassPeriod[]) => {
         if (controller.signal.aborted || !mountedRef.current) return;
         const validList = prioritizePeriodsForToday(
@@ -257,7 +220,7 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [todayJsDay]);
+  }, [todayJsDay, canSwitchScope, scannerScope]);
 
   const syncOfflineScans = useCallback(async () => {
     const res = await syncNow();
@@ -309,10 +272,11 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
       const saveLocallyOffline = () => {
         const localCheck = verifyDesktopQrLocallyOffline(
           clean,
-          selectedPeriodId && selectedPeriodId > 0 ? selectedPeriodId : null
+          selectedPeriodId && selectedPeriodId > 0 ? selectedPeriodId : null,
+          selectedSectionId
         );
         if (!localCheck.ok) {
-          if (soundEnabled) playFeedbackChime('ERROR');
+          playSoundFeedback('qr_error');
           showAlert({
             title: 'Could Not Verify QR Card Offline',
             message: localCheck.reason || 'Please scan an official AttendSure student QR ID.',
@@ -351,7 +315,7 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
             ...prev.filter((p) => p.lrn !== offlineStudent.lrn || offlineStudent.lrn === 'Offline'),
           ]);
         }
-        if (soundEnabled) playFeedbackChime(queued.alreadyQueued ? 'WARNING' : 'SUCCESS');
+        playSoundFeedback(queued.alreadyQueued ? 'qr_duplicate' : 'qr_success');
       };
 
       try {
@@ -384,7 +348,7 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
         invalidateApiCache();
         window.dispatchEvent(new CustomEvent('attendsure:attendance-updated', { detail: item }));
 
-        if (soundEnabled) playFeedbackChime(item.is_duplicate ? 'WARNING' : 'SUCCESS');
+        playSoundFeedback(item.is_duplicate ? 'qr_duplicate' : 'qr_success');
         if (!item.is_duplicate) {
           setSessionList((prev) => [item, ...prev.filter((p) => p.lrn !== item.lrn)]);
         }
@@ -401,7 +365,7 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
         if (!netErr?.response) {
           saveLocallyOffline();
         } else {
-          if (soundEnabled) playFeedbackChime('ERROR');
+          playSoundFeedback('qr_error');
           showAlert({ title: 'Could Not Verify QR Card', message: extractApiError(err), type: 'warning' });
         }
       } finally {
@@ -412,7 +376,7 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
         }
       }
     },
-    [selectedPeriodId, soundEnabled, showAlert, isOnline]
+    [selectedPeriodId, selectedSectionId, showAlert, isOnline]
   );
 
   useEffect(() => {
@@ -585,12 +549,25 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
               <span>Auto QR Scanner</span>
             </div>
 
-            {periods.length > 0 && (
+            {canSwitchScope && (
+              <ControlSwitch<'MY_CLASSES' | 'ALL_CLASSES'>
+                options={[
+                  { value: 'MY_CLASSES', label: 'My Classes' },
+                  { value: 'ALL_CLASSES', label: 'All Classes' },
+                ]}
+                value={scannerScope}
+                onChange={setScannerScope}
+                size="sm"
+                ariaLabel="Scanner Class Scope"
+              />
+            )}
+
+            {periods.length > 0 ? (
               <select
                 aria-label="Select class period"
                 value={selectedPeriodKey}
                 onChange={(e) => setSelectedPeriodKey(e.target.value)}
-                style={{ ...ui.input, width: 'auto', minWidth: 240, padding: '6px 10px' }}
+                style={{ ...ui.input, width: 'auto', minWidth: 0, maxWidth: '100%', padding: '6px 10px' }}
               >
                 {(() => {
                   const todayPeriods = periods.filter((p) => periodRunsToday(p.day_of_week, todayJsDay));
@@ -631,6 +608,12 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
                   });
                 })()}
               </select>
+            ) : (
+              <span style={{ fontSize: '0.78rem', color: tokens.textMuted, fontWeight: 600 }}>
+                {canSwitchScope && scannerScope === 'MY_CLASSES'
+                  ? 'No personal classes assigned — switch to All Classes to scan school sections.'
+                  : 'No assigned class periods found for your account.'}
+              </span>
             )}
           </div>
 
@@ -687,7 +670,18 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
               <RefreshCw size={14} /> Retry Camera
             </button>
 
-            <button type="button" onClick={() => setSoundEnabled(!soundEnabled)} style={ui.btnSecondary}>
+            <button
+              type="button"
+              onClick={() => {
+                unlockSoundEffectsAudio();
+                const willEnable = !soundEnabled;
+                toggleSoundEffects();
+                if (willEnable) playSoundFeedback('qr_success', { force: true });
+              }}
+              style={ui.btnSecondary}
+              title={soundEnabled ? 'Mute scanner sound effects' : 'Unmute scanner sound effects'}
+              aria-label={soundEnabled ? 'Mute scanner sound effects' : 'Unmute scanner sound effects'}
+            >
               {soundEnabled ? <Volume2 size={14} color={brand.primary} /> : <VolumeX size={14} />}
               {soundEnabled ? 'Sound On' : 'Muted'}
             </button>
@@ -708,9 +702,9 @@ export const ClassroomScanner: React.FC<ClassroomScannerProps> = ({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
             gap: 16,
-            padding: 18,
+            padding: 'clamp(12px, 2.5vw, 18px)',
             backgroundColor: tokens.bgCanvas,
           }}
         >

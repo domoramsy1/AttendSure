@@ -109,7 +109,23 @@ def extract_title_and_body(markdown_text: str, fallback_name: str) -> tuple[str,
 
 
 def resolve_system_version() -> str:
-    """Resolve the active semantic AttendSure release version (Git tag -> web/package.json -> 1.0.0)."""
+    """Resolve the active semantic AttendSure release version (VERSION -> web/package.json -> Git tag -> 1.0.0)."""
+    version_file = PROJECT_ROOT / "VERSION"
+    if version_file.is_file():
+        try:
+            ver = version_file.read_text(encoding="utf-8").strip().lstrip("vV")
+            if re.match(r"^\d+\.\d+\.\d+$", ver):
+                return ver
+        except Exception:
+            pass
+    for pkg_path in (PROJECT_ROOT / "web" / "package.json", PROJECT_ROOT / "mobile" / "package.json"):
+        if pkg_path.is_file():
+            try:
+                ver = str(json.loads(pkg_path.read_text(encoding="utf-8")).get("version") or "").strip()
+                if re.match(r"^\d+\.\d+\.\d+$", ver):
+                    return ver
+            except Exception:
+                pass
     try:
         proc = subprocess.run(
             ["git", "-C", str(PROJECT_ROOT), "describe", "--tags", "--abbrev=0"],
@@ -123,14 +139,6 @@ def resolve_system_version() -> str:
             return tag
     except Exception:
         pass
-    for pkg_path in (PROJECT_ROOT / "web" / "package.json", PROJECT_ROOT / "mobile" / "package.json"):
-        if pkg_path.is_file():
-            try:
-                ver = str(json.loads(pkg_path.read_text(encoding="utf-8")).get("version") or "").strip()
-                if re.match(r"^\d+\.\d+\.\d+$", ver):
-                    return ver
-            except Exception:
-                pass
     return "1.0.0"
 
 
@@ -848,6 +856,7 @@ def export_all_docs(
 ) -> list[Path]:
     browser = find_chromium_binary()
     logo_data_uri = load_logo_data_uri()
+    output_dir = output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     if clean_output:
         for existing in list(output_dir.iterdir()):

@@ -208,7 +208,7 @@ const createStyles = (
     },
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(15, 23, 42, 0.7)',
+      backgroundColor: palette.modalBackdrop,
       justifyContent: 'center',
       padding: 18,
     },

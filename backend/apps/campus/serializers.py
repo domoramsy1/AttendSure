@@ -42,6 +42,7 @@ class CampusBoundaryInputSerializer(serializers.Serializer):
 
 
 class TeacherGpsPingSerializer(serializers.Serializer):
+    client_ping_uuid = serializers.UUIDField(required=False, allow_null=True)
     action = serializers.ChoiceField(
         choices=[
             "PING",
@@ -81,7 +82,7 @@ class TeacherGpsPingSerializer(serializers.Serializer):
     )
     is_gps_enabled = serializers.BooleanField(required=False, default=True)
     app_state = serializers.ChoiceField(
-        choices=["ACTIVE", "BACKGROUND", "UNKNOWN"],
+        choices=["ACTIVE", "BACKGROUND", "CLOSED", "UNKNOWN"],
         required=False,
         default="UNKNOWN",
     )
@@ -143,6 +144,10 @@ class TeacherGpsPingSerializer(serializers.Serializer):
         if value is None:
             return value
         return str(value).strip()
+
+
+class OfflinePingBatchSerializer(serializers.Serializer):
+    pings = TeacherGpsPingSerializer(many=True, allow_empty=False, max_length=500)
 
 
 class ManualTimeLogInputSerializer(serializers.Serializer):

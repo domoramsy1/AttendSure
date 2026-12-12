@@ -1,5 +1,5 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring
-# Cross-OS Desktop (Windows, macOS, Linux) & Mobile (Android APK) Installer Pipeline
+# Cross-OS Desktop (Windows, macOS, Linux) & Mobile (Android APK/AAB + Expo EAS) Release Pipeline
 # File: .github/workflows/build-installers.yml
 
 name: Build Cross-OS Desktop & Mobile Installers
@@ -13,37 +13,22 @@ on:
         default: "https://attendsure.app"
   push:
     tags:
-      - "*.*.*"
+      - "v*.*.*"
 
 permissions:
   contents: write
 
 jobs:
-  desktop-installers:
-    name: Desktop (${{ matrix.platform }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows
-            os: windows-latest
-            build_cmd: npm run desktop:build:win
-            artifact_name: AttendSure-Desktop-Windows
-          - platform: macos
-            os: macos-latest
-            build_cmd: npm run desktop:build:mac
-            artifact_name: AttendSure-Desktop-macOS
-          - platform: linux
-            os: ubuntu-latest
-            build_cmd: npm run desktop:build:linux
-            artifact_name: AttendSure-Desktop-Linux
+  desktop-windows:
+    name: Desktop (Windows .exe)
+    runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22 LTS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -53,42 +38,111 @@ jobs:
         working-directory: web
         run: npm ci
 
-      - name: Build native ${{ matrix.platform }} installers
+      - name: Build Windows Setup & Portable installers
         working-directory: web
         env:
           VITE_CLOUDFLARE_TUNNEL_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}
           VITE_DESKTOP_API_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: ${{ matrix.build_cmd }}
+        run: npm run desktop:build:win
 
-      - name: Upload ${{ matrix.platform }} installer artifacts
-        uses: actions/upload-artifact@v4
+      - name: Upload Windows installer artifacts
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact_name }}
+          name: AttendSure-Desktop-Windows
           if-no-files-found: error
           path: |
             web/release/*.exe
+
+  desktop-macos:
+    name: Desktop (macOS .dmg/.zip)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Web & Electron dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build macOS Apple Silicon & Intel installers
+        working-directory: web
+        env:
+          VITE_CLOUDFLARE_TUNNEL_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}
+          VITE_DESKTOP_API_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run desktop:build:mac
+
+      - name: Upload macOS installer artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: AttendSure-Desktop-macOS
+          if-no-files-found: error
+          path: |
             web/release/*.dmg
             web/release/*.zip
+
+  desktop-linux:
+    name: Desktop (Linux .AppImage/.deb)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Web & Electron dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build Linux AppImage & Debian installers
+        working-directory: web
+        env:
+          VITE_CLOUDFLARE_TUNNEL_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}
+          VITE_DESKTOP_API_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run desktop:build:linux
+
+      - name: Upload Linux installer artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: AttendSure-Desktop-Linux
+          if-no-files-found: error
+          path: |
             web/release/*.AppImage
             web/release/*.deb
 
-  android-apk:
-    name: Mobile (Android APK)
+  mobile-android:
+    name: Mobile (Android .apk & .aab)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22 LTS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: mobile/package-lock.json
 
       - name: Setup JDK 17 for Android Gradle build
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: "temurin"
           java-version: "17"
@@ -101,43 +155,79 @@ jobs:
         working-directory: mobile
         env:
           EXPO_PUBLIC_API_BASE_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}/api/v1
+          EXPO_PUBLIC_ALLOW_CLEARTEXT_LAN: "false"
         run: npx expo prebuild --platform android --clean --non-interactive
 
-      - name: Compile Android APK (universal arm64-v8a + armeabi-v7a + x86_64)
+      - name: Compile Android APK & AAB (universal arm64-v8a + armeabi-v7a + x86_64)
         working-directory: mobile/android
         env:
           EXPO_PUBLIC_API_BASE_URL: ${{ github.event.inputs.api_origin || 'https://attendsure.app' }}/api/v1
+          EXPO_PUBLIC_ALLOW_CLEARTEXT_LAN: "false"
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease bundleRelease --no-daemon
 
-      - name: Prepare named Android APK
+      - name: Prepare version-stamped Android installers
         working-directory: mobile
         run: |
-          mkdir -p dist-apk
-          cp android/app/build/outputs/apk/release/app-release.apk dist-apk/AttendSure-Android-v1.0.0.apk
+          APP_VERSION=$(node -p "require('./app.json').expo.version")
+          mkdir -p dist-mobile
+          cp android/app/build/outputs/apk/release/app-release.apk "dist-mobile/AttendSure-Android-v${APP_VERSION}.apk"
+          cp android/app/build/outputs/bundle/release/app-release.aab "dist-mobile/AttendSure-Android-v${APP_VERSION}.aab"
 
-      - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload Android APK & AAB artifacts
+        uses: actions/upload-artifact@v7
         with:
-          name: AttendSure-Mobile-Android-APK
+          name: AttendSure-Mobile-Android
           if-no-files-found: error
-          path: mobile/dist-apk/*.apk
+          path: |
+            mobile/dist-mobile/*.apk
+            mobile/dist-mobile/*.aab
 
   publish-release:
     name: Publish Cross-OS GitHub Release
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [desktop-installers, android-apk]
+    if: >-
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      (
+        needs.desktop-windows.result == 'success' ||
+        needs.desktop-macos.result == 'success' ||
+        needs.desktop-linux.result == 'success' ||
+        needs.mobile-android.result == 'success'
+      )
+    needs: [desktop-windows, desktop-macos, desktop-linux, mobile-android]
     runs-on: ubuntu-latest
     steps:
-      - name: Download all built installer artifacts
-        uses: actions/download-artifact@v4
+      - name: Download all succeeded OS installer artifacts
+        uses: actions/download-artifact@v8
         with:
+          pattern: AttendSure-*
           path: release-assets
           merge-multiple: true
 
-      - name: Create GitHub Release with all OS installers
-        uses: softprops/action-gh-release@v2
+      - name: List release assets to attach
+        run: ls -lh release-assets/
+
+      - name: Create or update GitHub Release with all OS installers
+        uses: softprops/action-gh-release@v3
         with:
+          name: "AttendSure ${{ github.ref_name }}"
           generate_release_notes: true
+          body: |
+            ## AttendSure: Geofencing System for Attendance and Loafing Monitoring (${{ github.ref_name }})
+
+            ### Attached Installers
+            - **Windows Desktop:** `AttendSure-Setup-${{ github.ref_name }}.exe` & `AttendSure-Portable-${{ github.ref_name }}-<arch>.exe`
+            - **macOS Desktop:** `AttendSure-macOS-${{ github.ref_name }}-<arch>.dmg` & `.zip`
+            - **Linux Desktop:** `AttendSure-Linux-${{ github.ref_name }}-<arch>.AppImage` & `.deb`
+            - **Android Mobile:** `AttendSure-Android-${{ github.ref_name }}.apk` (direct install) & `.aab` (Play Store bundle)
+
+            ### Expo EAS Cloud Mobile Builds (Android & iOS)
+            - View or download signed Expo EAS builds at: https://expo.dev/accounts/ramsy1002/projects/attendsure-mobile-app/builds
+
+            ### Build Summary
+            - Windows Desktop: `${{ needs.desktop-windows.result }}`
+            - macOS Desktop: `${{ needs.desktop-macos.result }}`
+            - Linux Desktop: `${{ needs.desktop-linux.result }}`
+            - Android Mobile: `${{ needs.mobile-android.result }}`
           files: release-assets/*

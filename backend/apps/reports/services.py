@@ -6,13 +6,13 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import TeacherProfile
-from apps.accounts.selectors import resolve_teacher_for_user
+from apps.accounts.selectors import get_dept_head_teacher_ids, resolve_teacher_for_user
 from apps.campus.models import LoafingIncident, MonthlyTimeRecord
 from apps.reports.query_selectors.dtr import format_default_dtr_regular_hours
 from common.audit import record_audit_log
 from common.cache_utils import bump_cache_version
 from common.exceptions import AppError
-from common.permissions import get_user_role, is_school_leader
+from common.permissions import get_user_role, is_department_head, is_school_leader
 from common.time_utils import local_day_bounds, parse_local_date
 from common.validators import clean_text as _clean_text, parse_positive_int
 
@@ -43,6 +43,15 @@ def process_monthly_dtr_action(
         teacher = own_teacher
     if not teacher:
         raise AppError("TEACHER_NOT_FOUND", "Teacher profile not found.", 404)
+
+    if is_department_head(user):
+        dept_teacher_ids = get_dept_head_teacher_ids(own_teacher) if own_teacher else set()
+        if teacher.id not in dept_teacher_ids:
+            raise AppError(
+                "FORBIDDEN",
+                "You can only manage Daily Time Records for teachers inside your own department.",
+                403,
+            )
 
     clean_action = str(action or "").strip().upper()
 

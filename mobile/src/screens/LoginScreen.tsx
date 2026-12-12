@@ -17,17 +17,21 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { useAuth } from '../context/AuthContext';
 import { useThemeMode } from '../context/ThemeContext';
 import { AttendSureLogo } from '../components/common/AttendSureLogo';
-import ServerConfigModal from '../components/ServerConfigModal';
+import { CachedImage } from '../components/common/CachedImage';
 import { BRAND_SEAL, cleanText, getFriendlyErrorMessage } from '../constants/theme';
 import { apiClient } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { getServerBaseUrl, invalidateServerCache } from '../services/configService';
+import { dbSetCachedJson } from '../services/offlineDb';
+import {
+  cacheRemoteMediaToDisk,
+  readCachedPublicSchoolBranding,
+} from '../utils/offlineMediaCache';
 import { isCanceledError, resolveMediaUrl, showNotice } from '../utils/helpers';
 
 const SCHOOL_CACHE_KEY = 'attendsure_cached_school_profile';
@@ -160,13 +164,10 @@ export const LoginScreen: React.FC = () => {
   const [school, setSchool] = useState<PublicSchoolBranding | null>(null);
   const [serverBase, setServerBase] = useState('');
   const [logoError, setLogoError] = useState(false);
-  const [serverModalVisible, setServerModalVisible] = useState(false);
 
   const passwordRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const attemptsRef = useRef(0);
   const lockedUntilRef = useRef(0);
-  const adminTapCountRef = useRef(0);
-  const adminTapWindowStartRef = useRef(0);
   const isMountedRef = useRef(true);
   const isSubmittingRef = useRef(false);
   const brandingAbortRef = useRef<AbortController | null>(null);
@@ -176,14 +177,17 @@ export const LoginScreen: React.FC = () => {
     const controller = new AbortController();
     brandingAbortRef.current = controller;
 
-    // Paint cached real school data right away without blocking live server fetch
-    const cacheTask = AsyncStorage.getItem(SCHOOL_CACHE_KEY)
-      .then((cachedRaw) => {
-        if (!cachedRaw || !isMountedRef.current || controller.signal.aborted) return;
-        const parsed = parseCachedBranding(cachedRaw);
+    // Paint cached real school data right away (AsyncStorage + SQLite) without blocking live server fetch
+    const cacheTask = Promise.all([
+      AsyncStorage.getItem(SCHOOL_CACHE_KEY).catch(() => null),
+      readCachedPublicSchoolBranding<PublicSchoolBranding>().catch(() => null),
+    ])
+      .then(([cachedRaw, sqliteBranding]) => {
+        if (!isMountedRef.current || controller.signal.aborted) return;
+        const parsed = parseCachedBranding(cachedRaw) || sanitizeBrandingData(sqliteBranding);
         if (parsed) {
           setSchool((prev) => prev ?? parsed);
-        } else {
+        } else if (cachedRaw) {
           AsyncStorage.removeItem(SCHOOL_CACHE_KEY).catch(() => {});
         }
       })
@@ -207,6 +211,11 @@ export const LoginScreen: React.FC = () => {
         setSchool(freshBranding);
         setLogoError(false);
         AsyncStorage.setItem(SCHOOL_CACHE_KEY, JSON.stringify(freshBranding)).catch(() => {});
+        void dbSetCachedJson('school_public_branding', 'public', freshBranding);
+        const logoUri = resolveMediaUrl(freshBranding.school_logo || freshBranding.left_logo, activeBase);
+        if (logoUri) {
+          void cacheRemoteMediaToDisk(logoUri, 'public');
+        }
       }
     } catch (err: unknown) {
       if (isCanceledError(err)) return;
@@ -291,21 +300,6 @@ export const LoginScreen: React.FC = () => {
     }
   };
 
-  const handleAdminLogoTap = useCallback(() => {
-    const now = Date.now();
-    if (now - adminTapWindowStartRef.current > 3000) {
-      adminTapWindowStartRef.current = now;
-      adminTapCountRef.current = 1;
-      return;
-    }
-    adminTapCountRef.current += 1;
-    if (adminTapCountRef.current >= 7) {
-      adminTapCountRef.current = 0;
-      adminTapWindowStartRef.current = 0;
-      setServerModalVisible(true);
-    }
-  }, []);
-
   const safeLogoUrl = resolveMediaUrl(school?.school_logo || school?.left_logo, serverBase);
   const brandName = school?.school_name ? cleanText(school.school_name, 120) : 'AttendSure';
 
@@ -325,9 +319,7 @@ export const LoginScreen: React.FC = () => {
           {/* School Brand Header */}
           <View style={styles.brandBlock}>
             {safeLogoUrl && !logoError ? (
-              <TouchableOpacity
-                activeOpacity={1}
-                onPress={handleAdminLogoTap}
+              <View
                 style={[
                   styles.logoBadge,
                   {
@@ -337,22 +329,18 @@ export const LoginScreen: React.FC = () => {
                   },
                 ]}
               >
-                <Image
-                  source={{ uri: safeLogoUrl }}
+                <CachedImage
+                  uri={safeLogoUrl}
+                  scope="public"
                   style={styles.schoolLogo}
                   contentFit="contain"
-                  cachePolicy="memory-disk"
                   onError={() => setLogoError(true)}
                 />
-              </TouchableOpacity>
+              </View>
             ) : (
-              <TouchableOpacity
-                activeOpacity={1}
-                onPress={handleAdminLogoTap}
-                style={styles.transparentLogoWrap}
-              >
+              <View style={styles.transparentLogoWrap}>
                 <AttendSureLogo size="xl" surface="auto" />
-              </TouchableOpacity>
+              </View>
             )}
             {brandName === 'AttendSure' ? (
               <Text style={styles.brandName}>
@@ -495,16 +483,6 @@ export const LoginScreen: React.FC = () => {
           ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
-
-      <ServerConfigModal
-        visible={serverModalVisible}
-        onClose={() => setServerModalVisible(false)}
-        onSaved={(nextUrl) => {
-          setServerBase(nextUrl);
-          setLogoError(false);
-          void loadSchoolBranding();
-        }}
-      />
     </SafeAreaView>
   );
 };

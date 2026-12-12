@@ -40,6 +40,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
+      className="as-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -58,6 +59,7 @@ export const Modal: React.FC<ModalProps> = ({
       onClick={onClose}
     >
       <div
+        className="as-modal-card"
         style={{
           width: '100%',
           maxWidth,

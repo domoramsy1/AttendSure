@@ -9,6 +9,8 @@ from django.utils import timezone
 
 from apps.accounts.models import AuditLog, TeacherProfile
 from apps.accounts.selectors import (
+    get_dept_head_section_ids,
+    get_dept_head_teacher_ids,
     get_teacher_section_ids,
     resolve_teacher_for_user,
 )
@@ -19,7 +21,7 @@ from apps.students.models import ACTIVE_ENROLLMENT_STATUSES
 from common.cache_utils import get_cache_version, get_or_compute_cached, request_cache_host
 from common.exceptions import AppError
 from common.media import build_media_url
-from common.permissions import is_admin_or_principal, is_school_leader
+from common.permissions import is_admin_or_principal, is_department_head, is_school_leader
 from common.time_utils import (
     format_datetime_12h,
     format_time_12h,
@@ -36,7 +38,7 @@ from .models import (
     TeacherLocationPing,
 )
 
-ONLINE_WINDOW_MINUTES = 5
+ONLINE_WINDOW_MINUTES = 6  # Covers two 2.5-minute GPS telemetry intervals plus 1-minute jitter buffer
 ACTIVE_BOUNDARY_CACHE_KEY = "campus:active_boundary"
 
 
@@ -187,8 +189,15 @@ def _compute_campus_boundary_overview(*, user, request=None) -> dict:
         .order_by("user__last_name", "user__first_name")
     )
 
+    dept_head = is_department_head(user)
+    own_dh_teacher = resolve_teacher_for_user(user) if dept_head else None
+    dept_teacher_ids = get_dept_head_teacher_ids(own_dh_teacher) if dept_head else None
+    dept_sec_ids = get_dept_head_section_ids(own_dh_teacher) if dept_head else None
+
     if not leader:
         teachers_qs = teachers_qs.filter(user_id=user.id)
+    elif dept_head:
+        teachers_qs = teachers_qs.filter(id__in=dept_teacher_ids or set())
 
     teachers = list(teachers_qs)
     latest_ping_ids = [t.latest_ping_id for t in teachers if t.latest_ping_id]
@@ -254,6 +263,11 @@ def _compute_campus_boundary_overview(*, user, request=None) -> dict:
             incidents_qs = incidents_qs.filter(scope_q)
         else:
             incidents_qs = incidents_qs.none()
+    elif dept_head:
+        incidents_qs = incidents_qs.filter(
+            Q(teacher_id__in=dept_teacher_ids or set())
+            | Q(enrollment__section_id__in=dept_sec_ids or set())
+        )
 
     incidents_list = [format_loafing_incident(inc) for inc in incidents_qs[:100]]
 
@@ -469,6 +483,14 @@ def _compute_campus_audit_history(*, user, request, today, leader: bool) -> dict
             incidents_qs = incidents_qs.filter(scope_q)
         else:
             incidents_qs = incidents_qs.none()
+    elif is_department_head(user):
+        own_teacher = resolve_teacher_for_user(user)
+        dh_t_ids = get_dept_head_teacher_ids(own_teacher)
+        dh_s_ids = get_dept_head_section_ids(own_teacher)
+        pings_qs = pings_qs.filter(teacher_id__in=dh_t_ids)
+        incidents_qs = incidents_qs.filter(
+            Q(teacher_id__in=dh_t_ids) | Q(enrollment__section_id__in=dh_s_ids)
+        )
 
     if not is_admin_or_principal(user):
         audit_qs = audit_qs.filter(performed_by=user)
@@ -603,14 +625,19 @@ def get_loafing_incidents_queryset(
         "reviewed_by",
     ).order_by("-detected_at")
 
-    if not is_school_leader(user):
+    if not is_admin_or_principal(user):
         own_teacher = resolve_teacher_for_user(user)
         if not own_teacher:
             return qs.none()
-        scope_q = Q(teacher=own_teacher)
-        if own_teacher.can_handle_classes:
-            scope_q = scope_q | Q(enrollment__section_id__in=get_teacher_section_ids(own_teacher))
-        qs = qs.filter(scope_q)
+        if is_department_head(user):
+            dh_t_ids = get_dept_head_teacher_ids(own_teacher)
+            dh_s_ids = get_dept_head_section_ids(own_teacher)
+            qs = qs.filter(Q(teacher_id__in=dh_t_ids) | Q(enrollment__section_id__in=dh_s_ids))
+        else:
+            scope_q = Q(teacher=own_teacher)
+            if own_teacher.can_handle_classes:
+                scope_q = scope_q | Q(enrollment__section_id__in=get_teacher_section_ids(own_teacher))
+            qs = qs.filter(scope_q)
 
     if incident_type and incident_type.upper() != "ALL":
         qs = qs.filter(incident_type=incident_type.upper())
@@ -642,17 +669,21 @@ def get_loafing_incidents_queryset(
 
 def get_emergency_roll_call(*, user=None, request=None) -> dict:
     allowed_section_ids: set[int] | None = None
-    own_teacher_id: int | None = None
-    if user is not None and not is_school_leader(user):
+    allowed_teacher_ids: set[int] | None = None
+    if user is not None and not is_admin_or_principal(user):
         own_teacher = resolve_teacher_for_user(user)
-        if not own_teacher or not own_teacher.can_handle_classes:
-            raise AppError(
-                "FORBIDDEN",
-                "Emergency Roll Call is only available to school leaders and classroom teachers.",
-                403,
-            )
-        allowed_section_ids = get_teacher_section_ids(own_teacher)
-        own_teacher_id = own_teacher.id
+        if is_department_head(user):
+            allowed_section_ids = get_dept_head_section_ids(own_teacher)
+            allowed_teacher_ids = get_dept_head_teacher_ids(own_teacher)
+        else:
+            if not own_teacher or not own_teacher.can_handle_classes:
+                raise AppError(
+                    "FORBIDDEN",
+                    "Emergency Roll Call is only available to school leaders and classroom teachers.",
+                    403,
+                )
+            allowed_section_ids = get_teacher_section_ids(own_teacher)
+            allowed_teacher_ids = {own_teacher.id}
 
     today = timezone.localdate()
     today_start, today_end = local_day_bounds(today)
@@ -756,8 +787,8 @@ def get_emergency_roll_call(*, user=None, request=None) -> dict:
         )
         .order_by("user__last_name", "user__first_name")
     )
-    if own_teacher_id is not None:
-        teachers_inside_qs = teachers_inside_qs.filter(id=own_teacher_id)
+    if allowed_teacher_ids is not None:
+        teachers_inside_qs = teachers_inside_qs.filter(id__in=allowed_teacher_ids)
     teachers_inside = list(teachers_inside_qs)
 
     teachers_payload = [
@@ -796,11 +827,17 @@ def get_manual_time_logs_queryset(
         "reviewed_by",
     ).order_by("-created_at", "-id")
 
-    if not is_school_leader(user):
+    if not is_admin_or_principal(user):
         own_teacher = resolve_teacher_for_user(user)
         if not own_teacher:
             return qs.none()
-        qs = qs.filter(teacher=own_teacher)
+        if is_department_head(user):
+            dh_t_ids = get_dept_head_teacher_ids(own_teacher)
+            qs = qs.filter(teacher_id__in=dh_t_ids)
+            if teacher_id:
+                qs = qs.filter(teacher_id=teacher_id)
+        else:
+            qs = qs.filter(teacher=own_teacher)
     elif teacher_id:
         qs = qs.filter(teacher_id=teacher_id)
 
@@ -845,7 +882,7 @@ def format_manual_time_log(req: ManualTimeLogRequest, *, viewer=None, own_teache
             or req.submitted_by_id == getattr(viewer, "id", None)
         )
     )
-    can_cancel = bool(req.status == "PENDING" and (is_owner or is_leader))
+    can_cancel = bool(req.status == "PENDING" and is_owner)
 
     return {
         "id": req.id,

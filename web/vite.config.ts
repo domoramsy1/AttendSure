@@ -3,6 +3,7 @@
 
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -10,6 +11,10 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import type { ProxyOptions } from 'vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const webPkgJson = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, './package.json'), 'utf8')
+) as { version?: string };
+const APP_VERSION = String(webPkgJson.version || '1.0.0');
 
 /**
  * Exposes the active Vite dev server on companion local ports (default 80 and 5173,
@@ -245,6 +250,7 @@ function buildBackendProxy(): Record<string, ProxyOptions> {
       configure: (proxy) => {
         proxy.on('proxyReq', (proxyReq, req) => {
           attachForwardedHeaders(proxyReq, req);
+          proxyReq.setHeader('X-AttendSure-Direct', '1');
         });
       },
     },
@@ -253,6 +259,9 @@ function buildBackendProxy(): Record<string, ProxyOptions> {
 
 export default defineConfig({
   base: '/',
+  define: {
+    __ATTENDSURE_APP_VERSION__: JSON.stringify(APP_VERSION),
+  },
   plugins: [react(), multiPortBridgePlugin(COMPANION_BRIDGE_PORTS)],
   resolve: {
     alias: {
@@ -285,14 +294,20 @@ export default defineConfig({
       output: {
         manualChunks(id: string) {
           if (id.includes('node_modules')) {
-            if (id.includes('react') || id.includes('react-dom')) {
-              return 'vendor-react';
+            if (id.includes('leaflet')) {
+              return 'vendor-maps';
+            }
+            if (id.includes('jsqr')) {
+              return 'vendor-qr';
             }
             if (id.includes('lucide-react')) {
               return 'vendor-icons';
             }
             if (id.includes('axios')) {
               return 'vendor-network';
+            }
+            if (id.includes('react') || id.includes('react-dom') || id.includes('scheduler')) {
+              return 'vendor-react';
             }
           }
         },

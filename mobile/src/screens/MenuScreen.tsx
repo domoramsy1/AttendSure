@@ -17,8 +17,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { CachedImage } from '../components/common/CachedImage';
 import { useAuth } from '../context/AuthContext';
 import { useThemeMode } from '../context/ThemeContext';
 import { useOfflineSync } from '../context/OfflineSyncContext';
@@ -28,6 +28,11 @@ import { ENDPOINTS } from '../api/endpoints';
 import { getServerBaseUrl } from '../services/configService';
 import { TabType } from '../navigation/MainTabNavigator';
 import { AttendSureLogo } from '../components/common/AttendSureLogo';
+import MobileAboutFeedbackModal, {
+  getMobileAppVersion,
+  type MobileAboutFeedbackTab,
+} from '../components/help/AboutFeedbackModal';
+import { playSoundFeedback, useSoundEffectsSetting } from '../utils/soundFeedback';
 import { formatMobileBadgeCount } from '../types/notifications';
 import { confirmAction, isCanceledError, resolveMediaUrl } from '../utils/helpers';
 import {
@@ -66,6 +71,7 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
   const insets = useSafeAreaInsets();
   const { user, logout, refreshUser } = useAuth();
   const { mode, setThemeMode, palette, ui, fonts } = useThemeMode();
+  const { soundEffectsEnabled, setSoundEffects } = useSoundEffectsSetting();
   const { pendingQrCount } = useOfflineSync();
 
   const handleSignOut = () => {
@@ -77,6 +83,13 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
   };
 
   const [tab, setTab] = useState<'INFO' | 'TOOLS' | 'ACCOUNT'>('INFO');
+  const [aboutModalVisible, setAboutModalVisible] = useState(false);
+  const [aboutModalTab, setAboutModalTab] = useState<MobileAboutFeedbackTab>('about');
+  const appVersion = getMobileAppVersion();
+  const openAboutModal = (targetTab: MobileAboutFeedbackTab) => {
+    setAboutModalTab(targetTab);
+    setAboutModalVisible(true);
+  };
   const [photoError, setPhotoError] = useState(false);
   const [serverBase, setServerBase] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -450,8 +463,9 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
             }}
           >
             {resolvedPhoto && !photoError ? (
-              <Image
-                source={{ uri: resolvedPhoto }}
+              <CachedImage
+                uri={resolvedPhoto}
+                scope="private"
                 style={{ width: '100%', height: '100%' }}
                 contentFit="cover"
                 onError={() => setPhotoError(true)}
@@ -559,6 +573,71 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
               );
             })}
           </View>
+        </View>
+
+        {/* Sound Effects Toggle */}
+        <View style={[ui.card, ui.rowBetween, { marginBottom: 0 }]}>
+          <View style={[ui.rowCenter, { flex: 1, marginRight: 10 }]}>
+            <View
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                backgroundColor: soundEffectsEnabled ? palette.primarySoft : palette.surfaceSubtle,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Ionicons
+                name={soundEffectsEnabled ? 'volume-high-outline' : 'volume-mute-outline'}
+                size={18}
+                color={soundEffectsEnabled ? palette.primary : palette.textMuted}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text
+                style={{
+                  fontSize: fonts.sm,
+                  fontWeight: fonts.weight.extrabold,
+                  color: palette.textPrimary,
+                }}
+              >
+                Sound Effects
+              </Text>
+              <Text style={ui.subtext}>
+                Offline chimes &amp; vibration for QR scans, check-in, alerts, and sync
+              </Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            onPress={() => {
+              const next = !soundEffectsEnabled;
+              void setSoundEffects(next).then(() => {
+                if (next) void playSoundFeedback('qr_success');
+              });
+            }}
+            activeOpacity={0.8}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: soundEffectsEnabled }}
+            style={{
+              paddingHorizontal: 14,
+              paddingVertical: 7,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: soundEffectsEnabled ? palette.success : palette.border,
+              backgroundColor: soundEffectsEnabled ? palette.successLight : palette.surfaceSubtle,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: fonts.xs,
+                fontWeight: fonts.weight.extrabold,
+                color: soundEffectsEnabled ? palette.success : palette.textSecondary,
+              }}
+            >
+              {soundEffectsEnabled ? 'ON' : 'OFF'}
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* Section Tabs */}
@@ -762,6 +841,20 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
               <Text style={ui.buttonSecondaryText}>Edit Profile &amp; Password</Text>
             </TouchableOpacity>
             <TouchableOpacity
+              style={[ui.buttonSecondary, { marginBottom: 10 }]}
+              onPress={() => openAboutModal('about')}
+            >
+              <Ionicons name="information-circle-outline" size={16} color={palette.primary} />
+              <Text style={ui.buttonSecondaryText}>About AttendSure (v{appVersion})</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[ui.buttonSecondary, { marginBottom: 10 }]}
+              onPress={() => openAboutModal('feedback')}
+            >
+              <Ionicons name="chatbox-ellipses-outline" size={16} color={palette.primary} />
+              <Text style={ui.buttonSecondaryText}>Send Feedback</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
               style={[ui.buttonPrimary, { backgroundColor: palette.dangerBg }]}
               onPress={handleSignOut}
             >
@@ -784,8 +877,25 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
             showWordmark
             showSubtitle="Geofencing System for Attendance and Loafing Monitoring"
           />
+          <Text
+            style={{
+              marginTop: 4,
+              fontSize: fonts.xxs,
+              color: palette.textMuted,
+              fontWeight: fonts.weight.bold,
+            }}
+          >
+            Version {appVersion}
+          </Text>
         </View>
       </View>
+      <MobileAboutFeedbackModal
+        visible={aboutModalVisible}
+        initialTab={aboutModalTab}
+        onClose={() => setAboutModalVisible(false)}
+        onOpenManual={() => onSelectScreen('help')}
+        onStartTour={() => DeviceEventEmitter.emit('attendsure:open-onboarding-tour')}
+      />
     </ScrollView>
   );
 };

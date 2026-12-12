@@ -27,10 +27,10 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({ isSystemOnline
   const label = isSyncing
     ? `Syncing ${pendingCount} ${pendingCount === 1 ? 'record' : 'records'}...`
     : pendingCount > 0
-      ? `Offline — Saved on This Device (${pendingCount} pending)`
+      ? `Offline Mode — ${pendingCount} saved pending`
       : isOnline
         ? 'Online — All Synced'
-        : 'Offline — Saved on This Device (0 pending)';
+        : 'Offline Mode — Showing Saved Data';
 
   const isSyncedClean = isOnline && !isSyncing && pendingCount === 0;
   const bgColor = isSyncing

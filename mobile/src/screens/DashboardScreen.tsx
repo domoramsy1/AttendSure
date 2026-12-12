@@ -24,7 +24,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { useAuth } from '../context/AuthContext';
@@ -32,7 +31,8 @@ import { useThemeMode } from '../context/ThemeContext';
 import { useOfflineSync } from '../context/OfflineSyncContext';
 import { useTeacherDutyLocation } from '../context/TeacherDutyLocationContext';
 import { AttendSureLogo } from '../components/common/AttendSureLogo';
-import { apiClient } from '../api/client';
+import { CachedImage } from '../components/common/CachedImage';
+import { apiClient, isDeviceConnected } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { getServerBaseUrl } from '../services/configService';
 import { cacheMobileClassLists } from '../services/offlineQueue';
@@ -202,6 +202,8 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
   syncNowRef.current = syncNow;
   const offlineCountRef = useRef<number>(offlineCount);
   offlineCountRef.current = offlineCount;
+  const netOnlineRef = useRef<boolean>(netOnline);
+  netOnlineRef.current = netOnline;
   const appStateRef = useRef<AppStateStatus>(
     (AppState.currentState as AppStateStatus | null | undefined) || 'active'
   );
@@ -436,6 +438,7 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
 
   // Fetch relatively static school branding and holiday overrides on mount / manual pull-to-refresh only
   const loadStaticSchoolData = useCallback(async () => {
+    if (!(await isDeviceConnected())) return;
     const todayDate = getLocalTodayStr();
     const [schoolRes, calendarRes] = await Promise.allSettled([
       apiClient.get(ENDPOINTS.SCHOOL_PROFILE, { timeout: 6000 }),
@@ -468,6 +471,14 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
 
   // Poll only live attendance & DTR summaries (campus overview comes from TeacherDutyLocationContext)
   const loadAllDynamicData = useCallback(async (force = false) => {
+    const connected = await isDeviceConnected();
+    if (!connected) {
+      if (isMounted.current) {
+        setApiReachable(false);
+      }
+      return;
+    }
+
     const startedAt = Date.now();
     if (!force) {
       if (dynamicFetchInFlightRef.current) return;
@@ -608,7 +619,7 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
       appStateRef.current = nextState;
       const activeNow = nextState === 'active';
       setIsAppActive(activeNow);
-      if (wasInactive && activeNow && isMounted.current) {
+      if (wasInactive && activeNow && isMounted.current && netOnlineRef.current) {
         void loadAllDynamicData();
       }
     });
@@ -636,16 +647,27 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
     };
   }, [loadCachedData, loadStaticSchoolData, loadAllDynamicData, refreshUser]);
 
-  // Pause the 30-second live refresh loop when the app moves into the background
+  // Pause the 30-second live refresh loop when the app moves into the background or is offline
+  const wasOfflineRef = useRef<boolean>(!netOnline);
   useEffect(() => {
+    if (!netOnline) {
+      wasOfflineRef.current = true;
+      setApiReachable(false);
+      return;
+    }
     if (!isAppActive) return;
+    if (wasOfflineRef.current) {
+      wasOfflineRef.current = false;
+      void loadStaticSchoolData();
+      void loadAllDynamicData(true);
+    }
     const livePoll = setInterval(() => {
-      if (isMounted.current && appStateRef.current === 'active') {
+      if (isMounted.current && appStateRef.current === 'active' && netOnlineRef.current) {
         void loadAllDynamicData();
       }
     }, 30000);
     return () => clearInterval(livePoll);
-  }, [isAppActive, loadAllDynamicData]);
+  }, [isAppActive, netOnline, loadAllDynamicData, loadStaticSchoolData]);
 
   const safeSections = Array.isArray(sections) ? sections : [];
 
@@ -731,8 +753,9 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
       <View style={styles.topHeader}>
         <View style={styles.brandGroup}>
           {resolvedLogoUri && !logoFailed ? (
-            <Image
-              source={{ uri: resolvedLogoUri }}
+            <CachedImage
+              uri={resolvedLogoUri}
+              scope="public"
               style={styles.schoolLogo}
               contentFit="contain"
               onError={() => setLogoFailed(true)}
@@ -808,8 +831,9 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
               accessibilityLabel="Open account and profile"
             >
               {resolvedUserPhoto && !avatarFailed ? (
-                <Image
-                  source={{ uri: resolvedUserPhoto }}
+                <CachedImage
+                  uri={resolvedUserPhoto}
+                  scope="private"
                   style={styles.profileAvatarImage}
                   contentFit="cover"
                   onError={() => setAvatarFailed(true)}
@@ -863,8 +887,9 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
             </View>
             <View style={styles.avatarBox}>
               {resolvedUserPhoto && !avatarFailed ? (
-                <Image
-                  source={{ uri: resolvedUserPhoto }}
+                <CachedImage
+                  uri={resolvedUserPhoto}
+                  scope="private"
                   style={styles.avatarImg}
                   contentFit="cover"
                   onError={() => setAvatarFailed(true)}

@@ -2,9 +2,12 @@
 // File: D:\AttendSure\web\src\utils\offlineSync.ts
 
 import { useEffect, useState } from 'react';
-import apiClient, { invalidateApiCache } from '../api/client';
+import apiClient, { invalidateApiCache, resolveMediaUrl } from '../api/client';
 import { API_ROUTES } from '../api/routes';
 import { getManilaDateString, getServerNow } from './timeFormat';
+import { playSoundFeedback } from './soundFeedback';
+import { cacheMultipleMediaUrls, type OfflineMediaScope } from './offlineStore';
+import { canScanStudents, canViewTab, getCurrentUserFromStorage } from './permissions';
 
 export const DESKTOP_OFFLINE_QUEUE_KEY = 'attendsure_offline_qr_queue';
 export const DESKTOP_CLASS_LIST_CACHE_KEY = 'attendsure_cached_class_lists_v1';
@@ -210,6 +213,13 @@ export function clearDesktopClassListCache(): void {
   try {
     localStorage.removeItem(getScopedClassListKey());
     localStorage.removeItem(DESKTOP_CLASS_LIST_CACHE_KEY);
+    // Remove any leftover scoped class list cache entries so another user cannot read cached rosters
+    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(`${DESKTOP_CLASS_LIST_CACHE_KEY}_`)) {
+        localStorage.removeItem(k);
+      }
+    }
   } catch {
     // ignore storage errors
   }
@@ -288,30 +298,156 @@ export function cacheDesktopClassLists(periods: CachedDesktopClassPeriod[]): voi
 }
 
 export async function refreshDesktopClassListCache(
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { mode?: 'mine' | 'all' }
 ): Promise<CachedDesktopClassPeriod[]> {
   try {
+    const reqParams: Record<string, string | number> =
+      options?.mode === 'all' ? { mode: 'all' } : { mine_only: 1 };
     const res = await apiClient.get<CachedDesktopClassPeriod[]>(API_ROUTES.attendance.classes, {
+      params: reqParams,
       signal,
       timeout: 8000,
     });
     const rawList = Array.isArray(res.data) ? res.data : [];
     const valid = rawList.filter((p) => p && Number(p.id) > 0);
-    // Always overwrite cached class lists on HTTP 200 (even when empty) so removed assignments do not linger
-    cacheDesktopClassLists(valid);
+    // Only persist the user's own assigned classes in local offline cache (strict offline isolation)
+    if (options?.mode !== 'all') {
+      cacheDesktopClassLists(valid);
+      // Quietly cache assigned students' avatars in IndexedDB so offline scans & class lists show photos
+      const studentPhotoItems: Array<{ url: string | null | undefined; scope: OfflineMediaScope }> = [];
+      for (const period of valid) {
+        const classStudents = Array.isArray(period.students) ? period.students : [];
+        for (const st of classStudents) {
+          if (st.photo_url) {
+            studentPhotoItems.push({ url: resolveMediaUrl(st.photo_url), scope: 'private' });
+          }
+        }
+      }
+      if (studentPhotoItems.length > 0) {
+        void cacheMultipleMediaUrls(studentPhotoItems, 4);
+      }
+    }
     return valid;
   } catch {
     return loadCachedDesktopClassLists();
   }
 }
 
+let webPrefetchInFlight: Promise<void> | null = null;
+let lastWebPrefetchAt = 0;
+let lastWebPrefetchScope = '';
+
+/**
+ * Quietly pre-caches school branding/logos, holidays, user avatar, assigned
+ * class lists + student avatars, and active exit passes right after sign-in
+ * and when coming back online. Strictly obeys role & assignment boundaries.
+ */
+export function prefetchWebOfflineBundle(options?: { force?: boolean }): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return Promise.resolve();
+  }
+  const hasToken = Boolean(localStorage.getItem('attendsure_access'));
+  if (!hasToken) return Promise.resolve();
+
+  const scope = getUserScope();
+  const now = Date.now();
+  if (
+    !options?.force &&
+    lastWebPrefetchScope === scope &&
+    now - lastWebPrefetchAt < 60_000
+  ) {
+    return Promise.resolve();
+  }
+  if (webPrefetchInFlight) return webPrefetchInFlight;
+
+  webPrefetchInFlight = (async () => {
+    try {
+      const currentUser = getCurrentUserFromStorage();
+      const mediaQueue: Array<{ url: string | null | undefined; scope: OfflineMediaScope }> = [];
+
+      const savedUserPhoto = localStorage.getItem('attendsure_user_photo');
+      if (savedUserPhoto) {
+        mediaQueue.push({ url: resolveMediaUrl(savedUserPhoto), scope: 'private' });
+      }
+
+      const [brandingRes, , , studentsRes] = await Promise.allSettled([
+        apiClient.get<Record<string, unknown>>(API_ROUTES.school.publicBranding),
+        apiClient.get(API_ROUTES.school.holidays),
+        apiClient.get(API_ROUTES.attendance.exitPasses),
+        currentUser && canViewTab(currentUser, 'students')
+          ? apiClient.get<{ results?: Array<{ photo_url?: string | null; photo?: string | null }> }>(
+              API_ROUTES.students.list,
+              { params: { page: 1, page_size: 25 } }
+            )
+          : Promise.resolve({ data: null }),
+        apiClient.get(API_ROUTES.reports.dashboard),
+        currentUser && canViewTab(currentUser, 'advisory-monitor')
+          ? apiClient.get(API_ROUTES.attendance.adviserMatrix)
+          : Promise.resolve({ data: null }),
+      ]);
+
+      if (brandingRes.status === 'fulfilled' && brandingRes.value?.data) {
+        const b = brandingRes.value.data;
+        for (const rawLogo of [b.school_logo, b.left_logo, b.right_logo]) {
+          if (typeof rawLogo === 'string' && rawLogo.trim()) {
+            mediaQueue.push({ url: resolveMediaUrl(rawLogo), scope: 'public' });
+          }
+        }
+      }
+
+      if (studentsRes.status === 'fulfilled' && studentsRes.value?.data) {
+        const rawStu = studentsRes.value.data;
+        const stuList = Array.isArray(rawStu)
+          ? rawStu
+          : Array.isArray(rawStu?.results)
+            ? rawStu.results
+            : [];
+        for (const st of stuList) {
+          const p = st?.photo_url || st?.photo;
+          if (typeof p === 'string' && p.trim()) {
+            mediaQueue.push({ url: resolveMediaUrl(p), scope: 'private' });
+          }
+        }
+      }
+
+      if (currentUser && canScanStudents(currentUser)) {
+        const periods = await refreshDesktopClassListCache(undefined, { mode: 'mine' });
+        for (const p of periods) {
+          const students = Array.isArray(p.students) ? p.students : [];
+          for (const st of students) {
+            if (st.photo_url) {
+              mediaQueue.push({ url: resolveMediaUrl(st.photo_url), scope: 'private' });
+            }
+          }
+        }
+      }
+
+      if (mediaQueue.length > 0) {
+        await cacheMultipleMediaUrls(mediaQueue, 4);
+      }
+
+      lastWebPrefetchAt = Date.now();
+      lastWebPrefetchScope = scope;
+    } catch {
+      // Never block UI during background prefetch
+    } finally {
+      webPrefetchInFlight = null;
+    }
+  })();
+
+  return webPrefetchInFlight;
+}
+
 /**
  * Validates a scanned QR payload offline against AttendSure's signed format
- * and the teacher's locally cached class lists.
+ * and the teacher's locally cached assigned class lists.
+ * Strictly rejects students who are not enrolled in the selected assigned class.
  */
 export function verifyDesktopQrLocallyOffline(
   rawQr: string,
-  selectedPeriodId: number | null
+  selectedPeriodId: number | null,
+  selectedSectionId?: number | null
 ): LocalQrCheckResult {
   const clean = String(rawQr || '').trim();
   if (!clean.startsWith('ATTENDSURE:')) {
@@ -333,15 +469,13 @@ export function verifyDesktopQrLocallyOffline(
     };
   }
 
-  const extractedLrn = body.slice(0, pipeIdx).trim();
   const cachedPeriods = loadCachedDesktopClassLists();
   if (cachedPeriods.length === 0) {
     return {
-      ok: true,
-      matchedStudent: extractedLrn
-        ? { student_id: 0, lrn: extractedLrn, full_name: `Student (LRN ${extractedLrn})` }
-        : null,
-      inSelectedPeriod: true,
+      ok: false,
+      reason:
+        'Your assigned class list is not saved on this device yet. Connect to the internet once to load your assigned classes before scanning offline.',
+      inSelectedPeriod: false,
     };
   }
 
@@ -371,13 +505,29 @@ export function verifyDesktopQrLocallyOffline(
         };
       }
     }
+  } else if (selectedSectionId && selectedSectionId > 0) {
+    const activeSecPeriod = cachedPeriods.find((p) => Number(p.section_id) === selectedSectionId);
+    if (activeSecPeriod) {
+      const directMatch = findStudentInPeriod(activeSecPeriod);
+      if (directMatch) {
+        return {
+          ok: true,
+          matchedStudent: directMatch,
+          matchedSectionName: activeSecPeriod.section_name || activeSecPeriod.name,
+          inSelectedPeriod: true,
+        };
+      }
+    }
   }
 
   for (const period of cachedPeriods) {
     const otherMatch = findStudentInPeriod(period);
     if (otherMatch) {
       const otherSection = period.section_name || period.name || 'another class list';
-      if (selectedPeriodId && selectedPeriodId > 0) {
+      if (
+        (selectedPeriodId && selectedPeriodId > 0) ||
+        (selectedSectionId && selectedSectionId > 0 && Number(period.section_id || 0) !== selectedSectionId)
+      ) {
         return {
           ok: false,
           matchedStudent: otherMatch,
@@ -395,13 +545,10 @@ export function verifyDesktopQrLocallyOffline(
     }
   }
 
-  // Signed AttendSure format not yet in local cache (e.g., recently enrolled); save for server verification
   return {
-    ok: true,
-    matchedStudent: extractedLrn
-      ? { student_id: 0, lrn: extractedLrn, full_name: `Student (LRN ${extractedLrn})` }
-      : null,
-    inSelectedPeriod: true,
+    ok: false,
+    inSelectedPeriod: false,
+    reason: 'This student is not enrolled in the selected assigned class list.',
   };
 }
 
@@ -580,6 +727,9 @@ export async function syncDesktopOfflineQueue(options?: { manual?: boolean }): P
         lastSyncedTimestamp = data.synced_at || getServerNow().toISOString();
         invalidateApiCache();
         window.dispatchEvent(new CustomEvent('attendsure:attendance-updated'));
+        if (syncedCount > 0) {
+          playSoundFeedback('sync_complete');
+        }
       }
 
       return {

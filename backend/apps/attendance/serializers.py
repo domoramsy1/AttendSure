@@ -12,13 +12,15 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from apps.accounts.selectors import (
+    get_dept_head_section_ids,
+    get_dept_head_teacher_ids,
     get_teacher_enrollment_ids,
     resolve_teacher_for_user,
 )
 from apps.students.models import ACTIVE_ENROLLMENT_STATUSES, Enrollment
 from common.exceptions import AppError
 from common.media import build_media_url, decode_uploaded_image
-from common.permissions import is_school_leader
+from common.permissions import is_admin_or_principal, is_department_head, is_school_leader
 from common.validators import clean_text
 from .models import ExitPass
 
@@ -318,7 +320,15 @@ class ExitPassSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"enrollment": "Selected student is not enrolled in an active class."}
                 )
-            if not leader and (
+            if is_department_head(user):
+                dept_sec_ids = get_dept_head_section_ids(own_teacher) if own_teacher else set()
+                if enrollment.section_id not in dept_sec_ids:
+                    raise AppError(
+                        "FORBIDDEN",
+                        "You can only issue student exit passes for classes inside your department.",
+                        403,
+                    )
+            elif not leader and (
                 not own_teacher
                 or not own_teacher.can_handle_classes
                 or enrollment.id not in get_teacher_enrollment_ids(own_teacher)
@@ -354,6 +364,14 @@ class ExitPassSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError(
                         {"teacher": "Please select an active teacher for this pass."}
                     )
+                if is_department_head(user):
+                    dept_t_ids = get_dept_head_teacher_ids(own_teacher) if own_teacher else set()
+                    if selected_teacher.id not in dept_t_ids:
+                        raise AppError(
+                            "FORBIDDEN",
+                            "You can only issue official locator slips for teachers in your department.",
+                            403,
+                        )
                 validated_data["teacher"] = selected_teacher
                 # Non-superuser leaders cannot self-approve their own official locator slip.
                 if selected_teacher.user_id == user.id and not user.is_superuser:

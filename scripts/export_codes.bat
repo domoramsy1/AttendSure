@@ -23,7 +23,7 @@ EXPORT_DIR = SCRIPTS_DIR / "exports"
 IGNORED_DIRS = {
     ".git", ".idea", ".vscode", ".expo", ".next", ".turbo", "__pycache__",
     "venv", ".venv", "env", "node_modules", "_legacy_backup", "_archived_legacy",
-    "staticfiles", "media", "logs", "exports", "results", "dist", "build", "release", "coverage",
+    "staticfiles", "media", "logs", "results", "dist", "build", "release", "coverage",
 }
 
 IGNORED_FILES = {
@@ -85,7 +85,13 @@ def get_visible_entries(directory: Path, exclude_env: bool = True):
     except OSError:
         return [], []
     dirs = sorted(
-        [d for d in raw_entries if d.is_dir() and d.name not in IGNORED_DIRS],
+        [
+            d
+            for d in raw_entries
+            if d.is_dir()
+            and d.name not in IGNORED_DIRS
+            and d.resolve() != EXPORT_DIR.resolve()
+        ],
         key=lambda p: p.name.lower(),
     )
     files = sorted(

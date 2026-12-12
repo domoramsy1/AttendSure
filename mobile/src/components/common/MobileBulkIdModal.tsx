@@ -458,7 +458,7 @@ const createStyles = (palette: ThemePalette, fonts: ReturnType<typeof useThemeMo
     },
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(7, 19, 38, 0.56)',
+      backgroundColor: palette.modalBackdrop,
       justifyContent: 'flex-end',
     },
     sheet: {

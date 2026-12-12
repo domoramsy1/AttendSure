@@ -27,7 +27,7 @@ from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from common.audit import AuditedModelViewSet, get_client_ip, record_audit_log
-from common.auth import allow_fresh_access_token_jti
+from common.auth import allow_fresh_access_token_jti, revoke_single_access_token
 from common.cache_utils import bump_cache_version, get_cache_version, get_or_compute_cached, request_cache_host
 from common.exceptions import AppError
 from common.validators import clean_text, parse_positive_int, require_json_object
@@ -39,6 +39,7 @@ from common.permissions import (
     IsSystemAdminOrReadOnly,
     get_user_role,
     is_admin_or_principal,
+    is_department_head,
     is_school_leader,
     is_system_admin,
 )
@@ -49,7 +50,7 @@ from .models import (
     TeacherProfile,
     UserProfile,
 )
-from .selectors import resolve_teacher_for_user
+from .selectors import get_dept_head_teacher_ids, resolve_teacher_for_user
 from .serializers import (
     AUDIT_MODULE_LABELS,
     AuditLogSerializer,
@@ -268,14 +269,17 @@ class LogoutView(APIView):
             except TokenError:
                 revoked = False
 
-        if actor_user is None:
-            try:
-                jwt_auth = JWTAuthentication()
-                auth_result = jwt_auth.authenticate(request)
-                if auth_result is not None:
-                    actor_user = auth_result[0]
-            except (InvalidToken, TokenError, Exception):
-                actor_user = None
+        access_revoked = False
+        try:
+            jwt_auth = JWTAuthentication()
+            auth_result = jwt_auth.authenticate(request)
+            if auth_result is not None:
+                auth_user, validated_access = auth_result
+                if actor_user is None:
+                    actor_user = auth_user
+                access_revoked = revoke_single_access_token(validated_access)
+        except (InvalidToken, TokenError, Exception):
+            pass
 
         if actor_user is not None:
             request.user = actor_user
@@ -284,10 +288,18 @@ class LogoutView(APIView):
                 table_name="auth_user",
                 record_id=actor_user.id,
                 action="LOGOUT",
-                new_data={"username": actor_user.username, "refresh_revoked": revoked},
+                new_data={
+                    "username": actor_user.username,
+                    "refresh_revoked": revoked,
+                    "access_revoked": access_revoked,
+                },
             )
         return Response(
-            {"ok": True, "revoked": revoked, "message": "Signed out."},
+            {
+                "ok": True,
+                "revoked": bool(revoked or access_revoked),
+                "message": "Signed out.",
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -379,7 +391,9 @@ class DemoLoginView(APIView):
             )
 
         refresh = RefreshToken.for_user(user_obj)
-        access_str = str(refresh.access_token)
+        access_token = refresh.access_token
+        allow_fresh_access_token_jti(user_obj.id, access_token)
+        access_str = str(access_token)
         session_user = build_user_session_payload(user=user_obj, request=request)
 
         request.user = user_obj
@@ -736,7 +750,12 @@ class TeacherDropdownView(APIView):
         from apps.school.selectors import format_section_label
 
         host_key = request_cache_host(request)
-        cache_key = f"accounts:teachers_dropdown:vs{get_cache_version('school')}:{host_key}"
+        scope_part = (
+            "all"
+            if is_admin_or_principal(request.user)
+            else f"dh{getattr(request.user, 'id', 0)}"
+        )
+        cache_key = f"accounts:teachers_dropdown:vs{get_cache_version('school')}:{scope_part}:{host_key}"
 
         def _compute():
             qs = (
@@ -763,6 +782,9 @@ class TeacherDropdownView(APIView):
                 .filter(user__is_active=True)
                 .order_by("user__last_name", "user__first_name")
             )
+            if is_department_head(request.user):
+                dh_teacher = resolve_teacher_for_user(request.user)
+                qs = qs.filter(id__in=get_dept_head_teacher_ids(dh_teacher))
 
             active_sy = SchoolYear.objects.filter(is_active=True).first()
             sec_qs = Section.objects.filter(is_active=True, adviser__isnull=False).select_related("grade_level")
@@ -798,6 +820,10 @@ class TeacherProfileViewSet(AuditedModelViewSet):
 
         if not is_school_leader(self.request.user):
             return qs.filter(user_id=self.request.user.id)
+
+        if is_department_head(self.request.user):
+            dh_teacher = resolve_teacher_for_user(self.request.user)
+            qs = qs.filter(id__in=get_dept_head_teacher_ids(dh_teacher))
 
         search = str(self.request.query_params.get("search") or "").strip()[:100]
         if search:
@@ -886,10 +912,37 @@ class TeacherProfileViewSet(AuditedModelViewSet):
             )
         return super().destroy(request, *args, **kwargs)
 
+    def _assert_teacher_safe_to_hard_delete(self, teacher_obj: TeacherProfile) -> None:
+        from apps.campus.models import (
+            LoafingIncident,
+            ManualTimeLogRequest,
+            MonthlyTimeRecord,
+            TeacherDailyAttendance,
+            TeacherLocationPing,
+        )
+        from apps.school.models import ClassPeriod
+
+        blocking_checks = [
+            (TeacherDailyAttendance.objects.filter(teacher=teacher_obj).exists(), "daily attendance records"),
+            (MonthlyTimeRecord.objects.filter(teacher=teacher_obj).exists(), "Daily Time Records (DTR)"),
+            (ManualTimeLogRequest.objects.filter(teacher=teacher_obj).exists(), "manual time log requests"),
+            (TeacherLocationPing.objects.filter(teacher=teacher_obj).exists(), "campus GPS location history"),
+            (LoafingIncident.objects.filter(teacher=teacher_obj).exists(), "campus monitoring alerts"),
+            (ClassPeriod.objects.filter(teacher=teacher_obj).exists(), "assigned class periods"),
+        ]
+        found = [label for exists, label in blocking_checks if exists]
+        if found:
+            raise AppError(
+                "TEACHER_HAS_HISTORY",
+                f"Cannot delete {teacher_obj.full_name} because this account has saved {', '.join(found)}. Deactivate the account instead to protect school attendance history.",
+                409,
+            )
+
     def perform_destroy(self, instance):
         from .services import _blacklist_user_refresh_tokens
         from common.cache_utils import bump_cache_version
 
+        self._assert_teacher_safe_to_hard_delete(instance)
         table_name = instance._meta.db_table
         record_id = instance.pk or 0
         linked_user = instance.user
@@ -979,6 +1032,9 @@ class UserAccountViewSet(AuditedModelViewSet):
             )
 
     def perform_destroy(self, instance):
+        teacher_obj = TeacherProfile.objects.filter(user=instance).first()
+        if teacher_obj is not None:
+            TeacherProfileViewSet._assert_teacher_safe_to_hard_delete(TeacherProfileViewSet(), teacher_obj)
         record_id = instance.pk or 0
         table_name = instance._meta.db_table
         with transaction.atomic():

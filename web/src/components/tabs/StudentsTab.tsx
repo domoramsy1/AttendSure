@@ -903,8 +903,8 @@ export const StudentsTab: React.FC = () => {
             <div style={{ fontSize: fonts.size.sm, marginTop: 2 }}>No student records match your current filter.</div>
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', minWidth: 740, borderCollapse: 'collapse', textAlign: 'left' }}>
+          <div className="as-scroll-x" style={{ overflowX: 'auto' }}>
+            <table className="as-mobile-cards" style={{ width: '100%', minWidth: 740, borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead>
                 <tr>
                   <th style={{ ...ui.th, width: 38, textAlign: 'center' }}>
@@ -937,7 +937,7 @@ export const StudentsTab: React.FC = () => {
                   const fullName = row.full_name || `${row.first_name} ${row.last_name}`;
                   return (
                     <tr key={row.id}>
-                      <td style={{ ...ui.td, textAlign: 'center' }}>
+                      <td data-label="Select" style={{ ...ui.td, textAlign: 'center' }}>
                         <input
                           type="checkbox"
                           aria-label={`Select ${fullName}`}
@@ -946,7 +946,7 @@ export const StudentsTab: React.FC = () => {
                           style={{ cursor: 'pointer' }}
                         />
                       </td>
-                      <td style={ui.td}>
+                      <td data-label="Student" style={ui.td}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <ProfileAvatar photoUrl={row.photo_url || row.photo} name={fullName} size={36} iconSize={17} />
                           <div>
@@ -959,7 +959,7 @@ export const StudentsTab: React.FC = () => {
                         </div>
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="LRN" style={ui.td}>
                         <div
                           style={{
                             display: 'inline-flex',
@@ -979,6 +979,7 @@ export const StudentsTab: React.FC = () => {
                           <span>{row.lrn}</span>
                           <button
                             type="button"
+                            data-compact="true"
                             onClick={() => void handleCopy(row.lrn)}
                             title="Copy LRN"
                             style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}
@@ -992,14 +993,14 @@ export const StudentsTab: React.FC = () => {
                         </div>
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="Class Section" style={ui.td}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, color: tokens.textPrimary }}>
                           <BookOpen size={14} color={brand.primary} />
                           <span>{row.current_section || 'Unassigned'}</span>
                         </div>
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="QR ID Card" style={ui.td}>
                         {row.qr_token ? (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, color: brand.success, fontFamily: fonts.mono, fontSize: fonts.size.sm }}>
                             <CreditCard size={13} /> {maskQrToken(row.qr_token)}
@@ -1011,17 +1012,17 @@ export const StudentsTab: React.FC = () => {
                         )}
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="Guardian Contact" style={ui.td}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: fonts.size.sm, color: tokens.textSecondary }}>
                           <Phone size={13} color={tokens.textMuted} /> {row.guardian_contact || '—'}
                         </span>
                       </td>
 
-                      <td style={ui.td}>
+                      <td data-label="Status" style={ui.td}>
                         <StatusBadge status={row.enrollment_status || (row.is_active ? 'ENROLLED' : 'INACTIVE')} />
                       </td>
 
-                      <td style={{ ...ui.td, textAlign: 'right' }}>
+                      <td data-label="Actions" style={{ ...ui.td, textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: 6 }}>
                           <button
                             type="button"

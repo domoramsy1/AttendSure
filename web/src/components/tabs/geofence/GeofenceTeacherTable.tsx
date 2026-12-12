@@ -32,7 +32,7 @@ interface GeofenceTeacherTableProps {
   onResetDevice: (teacherId: number, teacherName: string) => void;
 }
 
-export const GeofenceTeacherTable: React.FC<GeofenceTeacherTableProps> = ({
+export const GeofenceTeacherTable: React.FC<GeofenceTeacherTableProps> = React.memo(({
   teacherList,
   canResetPhone,
   resettingId,
@@ -208,8 +208,8 @@ export const GeofenceTeacherTable: React.FC<GeofenceTeacherTableProps> = ({
         </span>
       </div>
 
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', minWidth: 960, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.76rem' }}>
+      <div className="as-scroll-x" style={{ overflowX: 'auto' }}>
+        <table className="as-mobile-cards" style={{ width: '100%', minWidth: 960, borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.76rem' }}>
           <thead>
             <tr>
               <th style={ui.th}>Teacher</th>
@@ -227,7 +227,7 @@ export const GeofenceTeacherTable: React.FC<GeofenceTeacherTableProps> = ({
                 const isOnline = Boolean(s.is_online);
                 return (
                   <tr key={s.id}>
-                    <td style={ui.td}>
+                    <td data-label="Teacher" style={ui.td}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <div style={{ position: 'relative', width: 36, height: 36, flexShrink: 0 }}>
                           <ProfileAvatar
@@ -260,7 +260,7 @@ export const GeofenceTeacherTable: React.FC<GeofenceTeacherTableProps> = ({
                       </div>
                     </td>
 
-                    <td style={ui.td}>
+                    <td data-label="Status" style={ui.td}>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                         <div>
                           {isOnline ? (
@@ -281,9 +281,9 @@ export const GeofenceTeacherTable: React.FC<GeofenceTeacherTableProps> = ({
                       </div>
                     </td>
 
-                    <td style={ui.td}>{getStatusBadge(s)}</td>
+                    <td data-label="Campus Boundary" style={ui.td}>{getStatusBadge(s)}</td>
 
-                    <td style={{ ...ui.td, fontFamily: 'monospace', color: tokens.textPrimary }}>
+                    <td data-label="Distance / GPS" style={{ ...ui.td, fontFamily: 'monospace', color: tokens.textPrimary }}>
                       <div>{formatMeters(s.distance ?? s.distance_meters)}</div>
                       {s.accuracy_meters !== undefined && s.accuracy_meters !== null && (
                         <div
@@ -300,9 +300,9 @@ export const GeofenceTeacherTable: React.FC<GeofenceTeacherTableProps> = ({
                       )}
                     </td>
 
-                    <td style={ui.td}>{renderPhoneHealth(s)}</td>
+                    <td data-label="Phone Health" style={ui.td}>{renderPhoneHealth(s)}</td>
 
-                    <td style={ui.td}>
+                    <td data-label="Bound Phone" style={ui.td}>
                       {s.bound_device_id ? (
                         <div>
                           {s.device_model && (
@@ -329,7 +329,7 @@ export const GeofenceTeacherTable: React.FC<GeofenceTeacherTableProps> = ({
                     </td>
 
                     {canResetPhone && (
-                      <td style={{ ...ui.td, textAlign: 'right' }}>
+                      <td data-label="Device Lock" style={{ ...ui.td, textAlign: 'right' }}>
                         {s.bound_device_id ? (
                           <button
                             type="button"
@@ -373,6 +373,6 @@ export const GeofenceTeacherTable: React.FC<GeofenceTeacherTableProps> = ({
       </div>
     </div>
   );
-};
+});
 
 export default GeofenceTeacherTable;

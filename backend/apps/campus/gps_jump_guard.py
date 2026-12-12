@@ -15,7 +15,7 @@ MAX_NORMAL_SPEED_METERS_PER_SECOND = 45.0  # 162 km/h
 MIN_SUSPICIOUS_JUMP_METERS = 200.0
 MAX_COMPARE_WINDOW_SECONDS = 300.0  # Check jumps within the last 5 minutes
 CONFIRM_MATCH_DISTANCE_METERS = 100.0
-CONFIRM_WINDOW_SECONDS = 120
+CONFIRM_WINDOW_SECONDS = 180  # 3 minutes so a confirming ping on the next 2.5-minute cycle succeeds
 SAFE_KEY_PATTERN = re.compile(r"[^A-Za-z0-9_-]")
 
 

@@ -6,16 +6,14 @@
  * File: web/src/components/tabs/settings/MaintenancePanel.tsx
  */
 
-import React, { useState } from 'react';
-import apiClient, { isLocalOrLanHost, resolveBaseUrl } from '../../../api/client';
+import React from 'react';
+import apiClient from '../../../api/client';
 import { API_ROUTES } from '../../../api/routes';
 import { useTheme } from '../../../context/ThemeContext';
 import type { ThemeMode } from '../../../theme/tokens';
 import { Button } from '../../ui/Button';
-import { ServerConnectionModal } from '../../modals/ServerConnectionModal';
 import {
   Contrast,
-  Globe,
   HardDrive,
   KeyRound,
   Loader2,
@@ -46,27 +44,6 @@ export const MaintenancePanel: React.FC<MaintenancePanelProps> = ({
   onRunAction,
 }) => {
   const { tokens, brand, mode, setThemeMode } = useTheme();
-  const [serverModalOpen, setServerModalOpen] = useState<boolean>(false);
-  const [activeServerOrigin, setActiveServerOrigin] = useState<string>(() => resolveBaseUrl());
-  const isRemoteHttps = (() => {
-    try {
-      const parsed = new URL(activeServerOrigin);
-      const host = parsed.hostname.toLowerCase();
-      return (
-        parsed.protocol === 'https:' &&
-        (host.endsWith('.trycloudflare.com') || !isLocalOrLanHost(host) || host === 'macasandig.attendsure.com.ph')
-      );
-    } catch {
-      return (
-        typeof window !== 'undefined' &&
-        window.location.protocol === 'https:' &&
-        !isLocalOrLanHost(window.location.hostname)
-      );
-    }
-  })();
-  const accessModeLabel = isRemoteHttps
-    ? 'Remote HTTPS (Cloudflare Tunnel)'
-    : 'Local School Network (LAN)';
 
   const cardStyle: React.CSSProperties = {
     backgroundColor: tokens.bgSurface,
@@ -323,57 +300,8 @@ export const MaintenancePanel: React.FC<MaintenancePanelProps> = ({
         </div>
       </div>
 
-      {/* Native Server Connection & Appearance Preferences */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
-          gap: 14,
-        }}
-      >
-        <div style={cardStyle}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-              marginBottom: 8,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Globe size={16} color={brand.primary} />
-              <strong style={{ fontSize: '0.88rem', color: tokens.textPrimary }}>
-                Server Connection (Local LAN &amp; Cloudflare)
-              </strong>
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              type="button"
-              onClick={() => setServerModalOpen(true)}
-            >
-              Switch Server
-            </Button>
-          </div>
-          <div style={{ fontSize: '0.74rem', color: tokens.textSecondary, lineHeight: 1.55 }}>
-            <div>
-              <strong>Access Mode:</strong> {accessModeLabel}
-            </div>
-            <div>
-              <strong>Active Server:</strong>{' '}
-              <code style={{ fontFamily: 'monospace', color: tokens.textPrimary }}>
-                {activeServerOrigin}
-              </code>
-            </div>
-            <div>
-              <strong>Active Campus:</strong> {health.campusName || 'Main Campus'} ({health.campusRadiusMeters || 150}m radius)
-            </div>
-          </div>
-        </div>
-
-        <div style={cardStyle}>
+      {/* Display Theme & Appearance Preferences */}
+      <div style={cardStyle}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <Sun size={16} color={brand.primary} />
             <strong style={{ fontSize: '0.88rem', color: tokens.textPrimary }}>
@@ -419,7 +347,6 @@ export const MaintenancePanel: React.FC<MaintenancePanelProps> = ({
               );
             })}
           </div>
-        </div>
       </div>
 
       <div
@@ -472,14 +399,6 @@ export const MaintenancePanel: React.FC<MaintenancePanelProps> = ({
           );
         })}
       </div>
-      <ServerConnectionModal
-        isOpen={serverModalOpen}
-        onClose={() => setServerModalOpen(false)}
-        onChanged={(nextUrl) => {
-          setActiveServerOrigin(nextUrl);
-          onRefreshDiagnostics();
-        }}
-      />
     </div>
   );
 };

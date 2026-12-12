@@ -5,7 +5,10 @@ import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { Buffer } from 'buffer';
 import { DeviceEventEmitter, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Network from 'expo-network';
 import type * as SecureStoreType from 'expo-secure-store';
+import type NetInfoType from '@react-native-community/netinfo';
+import { dbClearAllOfflineTables } from '../services/offlineDb';
 import {
   getServerBaseUrl,
   resolveFastestServer,
@@ -13,7 +16,11 @@ import {
   markServerReachable,
   cleanUrl,
 } from '../services/configService';
-import { syncServerClockFromHeaders, syncServerClockFromMs } from '../utils/formatters';
+import {
+  getServerNowMs,
+  syncServerClockFromHeaders,
+  syncServerClockFromMs,
+} from '../utils/formatters';
 
 let cachedSecureStore: typeof SecureStoreType | null | undefined;
 const getSecureStore = (): typeof SecureStoreType | null => {
@@ -32,8 +39,126 @@ const getSecureStore = (): typeof SecureStoreType | null => {
 
 export const AUTH_TOKEN_KEY = 'attendsure_auth_token';
 export const REFRESH_TOKEN_KEY = 'attendsure_refresh_token';
+export const SECURE_USER_PROFILE_KEY = 'attendsure_user_profile_secure';
 const LEGACY_TOKEN_KEYS = ['user_token', 'attendsure_token'];
 const ACCESS_REFRESH_WINDOW_SECONDS = 60;
+
+let cachedNetInfo: typeof NetInfoType | null | undefined;
+function getNetInfoModule(): typeof NetInfoType | null {
+  if (cachedNetInfo !== undefined) return cachedNetInfo;
+  if (Platform.OS === 'web') {
+    cachedNetInfo = null;
+    return null;
+  }
+  try {
+    const mod = require('@react-native-community/netinfo');
+    cachedNetInfo = (mod?.default ?? mod) as typeof NetInfoType;
+  } catch {
+    cachedNetInfo = null;
+  }
+  return cachedNetInfo;
+}
+
+let liveConnectedState: boolean | null = null;
+let connectivityListenerAttached = false;
+
+export function setDeviceConnectivityHint(connected: boolean): void {
+  liveConnectedState = Boolean(connected);
+}
+
+function ensureConnectivityListener(): void {
+  if (connectivityListenerAttached || Platform.OS === 'web') return;
+  connectivityListenerAttached = true;
+  try {
+    const netInfo = getNetInfoModule();
+    if (netInfo && typeof netInfo.addEventListener === 'function') {
+      netInfo.addEventListener((state) => {
+        if (state.type === 'none' || state.isConnected === false) {
+          liveConnectedState = false;
+        } else if (state.isConnected === true) {
+          liveConnectedState = true;
+        }
+      });
+    }
+  } catch {}
+  try {
+    Network.addNetworkStateListener((state) => {
+      if (state.type === Network.NetworkStateType.NONE || state.isConnected === false) {
+        liveConnectedState = false;
+      } else if (state.isConnected === true) {
+        liveConnectedState = true;
+      }
+    });
+  } catch {}
+}
+
+/**
+ * Checks whether the phone currently has a Wi-Fi or cellular radio link.
+ * Never treats transient unknown states as offline, but immediately returns false
+ * when Wi-Fi and mobile data are turned off so offline periods never trigger logouts
+ * or spawn dead OkHttp network sockets.
+ */
+export async function isDeviceConnected(): Promise<boolean> {
+  ensureConnectivityListener();
+  if (Platform.OS === 'web') {
+    if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean') {
+      liveConnectedState = navigator.onLine;
+      return navigator.onLine;
+    }
+    liveConnectedState = true;
+    return true;
+  }
+  try {
+    const netInfo = getNetInfoModule();
+    if (netInfo && typeof netInfo.fetch === 'function') {
+      const state = await netInfo.fetch();
+      if (state.type === 'none' || state.isConnected === false) {
+        liveConnectedState = false;
+        return false;
+      }
+      if (state.isConnected === true) {
+        liveConnectedState = true;
+        return true;
+      }
+    }
+  } catch {}
+  try {
+    const state = await Network.getNetworkStateAsync();
+    if (state.type === Network.NetworkStateType.NONE || state.isConnected === false) {
+      liveConnectedState = false;
+      return false;
+    }
+    const online = Boolean(state.isConnected);
+    liveConnectedState = online;
+    return online;
+  } catch {
+    return liveConnectedState !== false;
+  }
+}
+
+/**
+ * Confirms that a refresh-endpoint failure was a genuine HTTP 401 JSON rejection
+ * from the Django JWT refresh endpoint (token invalid, expired, or revoked) —
+ * NEVER a network drop, timeout, captive portal HTML page, 403/429 proxy page, or 5xx error.
+ */
+function isConfirmedRefreshRejection(err: unknown): boolean {
+  const response = (err as { response?: { status?: number; data?: unknown } })?.response;
+  if (!response || response.status !== 401) {
+    return false;
+  }
+  const data = response.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return false;
+  }
+  const record = data as Record<string, unknown>;
+  return (
+    'detail' in record ||
+    'code' in record ||
+    'error' in record ||
+    'error_code' in record ||
+    'message' in record
+  );
+}
 const NATIVE_SECURE_STORAGE_REQUIRED_MESSAGE =
   'Secure device storage is required on this phone to keep your sign-in session safe. Please make sure your phone lock screen is enabled, restart AttendSure, and try again.';
 
@@ -80,11 +205,44 @@ export function isJwtExpiringSoon(
     const decoded = Buffer.from(base64 + '='.repeat(pad), 'base64').toString('utf8');
     const payload = JSON.parse(decoded) as { exp?: number };
     if (typeof payload.exp !== 'number') return false;
-    const nowSeconds = Math.floor(Date.now() / 1000);
+    const nowSeconds = Math.floor(getServerNowMs() / 1000);
     return payload.exp - nowSeconds <= bufferSeconds;
   } catch {
     return false;
   }
+}
+
+// In-memory session cache backed by hardware SecureStore to avoid hammering Android KeyStore
+// on every API request and protect against transient Samsung/Android Keymaster read glitches.
+let memoryAccessToken: string | null = null;
+let memoryRefreshToken: string | null = null;
+let authSessionGeneration = 0;
+
+function extractBearerToken(headers: unknown): string | null {
+  if (!headers || typeof headers !== 'object') return null;
+  let raw: unknown;
+  if (typeof (headers as { get?: unknown }).get === 'function') {
+    const getter = (headers as { get: (name: string) => unknown }).get.bind(headers);
+    raw = getter('Authorization') ?? getter('authorization');
+  } else {
+    const rec = headers as Record<string, unknown>;
+    raw = rec.Authorization ?? rec.authorization;
+  }
+  if (typeof raw !== 'string') return null;
+  const match = /^Bearer\s+(.+)$/i.exec(raw.trim());
+  return match ? sanitizeToken(match[1]) : null;
+}
+
+function setAuthorizationHeader(headers: unknown, token: string): void {
+  if (!headers || typeof headers !== 'object') return;
+  const bearer = `Bearer ${token}`;
+  if (typeof (headers as { set?: unknown }).set === 'function') {
+    (headers as { set: (name: string, value: string) => void }).set('Authorization', bearer);
+    return;
+  }
+  const rec = headers as Record<string, unknown>;
+  delete rec.authorization;
+  rec.Authorization = bearer;
 }
 
 async function secureRead(key: string): Promise<string | null> {
@@ -102,10 +260,16 @@ async function secureRead(key: string): Promise<string | null> {
   }
 
   let val: string | null = null;
-  try {
-    val = await store.getItemAsync(key);
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      val = await store.getItemAsync(key);
+      break;
+    } catch {
+      if (attempt === 1) {
+        return null;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
   }
 
   const clean = sanitizeToken(val);
@@ -165,15 +329,32 @@ export async function saveAuthTokens(
   accessToken: string,
   refreshToken?: string | null
 ): Promise<void> {
-  await secureWrite(AUTH_TOKEN_KEY, accessToken);
-  if (refreshToken && sanitizeToken(refreshToken)) {
-    await secureWrite(REFRESH_TOKEN_KEY, refreshToken);
+  const cleanAccess = sanitizeToken(accessToken);
+  const cleanRefresh = sanitizeToken(refreshToken);
+  if (!cleanAccess) return;
+
+  await secureWrite(AUTH_TOKEN_KEY, cleanAccess);
+  if (cleanRefresh) {
+    await secureWrite(REFRESH_TOKEN_KEY, cleanRefresh);
   }
+
+  memoryAccessToken = cleanAccess;
+  if (cleanRefresh) {
+    memoryRefreshToken = cleanRefresh;
+  }
+  authSessionGeneration += 1;
 }
 
 export async function readStoredAccessToken(): Promise<string | null> {
+  if (memoryAccessToken) {
+    return memoryAccessToken;
+  }
+
   const primary = await secureRead(AUTH_TOKEN_KEY);
-  if (primary) return primary;
+  if (primary) {
+    memoryAccessToken = primary;
+    return primary;
+  }
 
   if (Platform.OS !== 'web') {
     // Clean up obsolete legacy plaintext token keys without trusting them
@@ -183,13 +364,23 @@ export async function readStoredAccessToken(): Promise<string | null> {
 
   for (const legacyKey of LEGACY_TOKEN_KEYS) {
     const legacy = sanitizeToken(await AsyncStorage.getItem(legacyKey).catch(() => null));
-    if (legacy) return legacy;
+    if (legacy) {
+      memoryAccessToken = legacy;
+      return legacy;
+    }
   }
   return null;
 }
 
 export async function readStoredRefreshToken(): Promise<string | null> {
-  return secureRead(REFRESH_TOKEN_KEY);
+  if (memoryRefreshToken) {
+    return memoryRefreshToken;
+  }
+  const stored = await secureRead(REFRESH_TOKEN_KEY);
+  if (stored) {
+    memoryRefreshToken = stored;
+  }
+  return stored;
 }
 
 const OFFLINE_QUEUE_CHANGED_EVENT = 'attendsure:offline-queue-changed';
@@ -225,13 +416,46 @@ const OFFLINE_QUEUE_KEYS = new Set([
   'attendsure_offline_queue',
 ]);
 
+export async function saveCachedUserProfileSecure(serializedUserJson: string): Promise<void> {
+  if (!serializedUserJson) return;
+  await AsyncStorage.setItem('attendsure_user_profile', serializedUserJson).catch(() => {});
+  if (Platform.OS === 'web') return;
+  const store = getSecureStore();
+  if (!store) return;
+  try {
+    // SecureStore handles small payloads cleanly; skip if oversized (e.g. long data URLs)
+    if (serializedUserJson.length <= 1800) {
+      await store.setItemAsync(SECURE_USER_PROFILE_KEY, serializedUserJson, {
+        keychainAccessible: store.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+      });
+    }
+  } catch {}
+}
+
+export async function readCachedUserProfileSecure(): Promise<string | null> {
+  const primary = await AsyncStorage.getItem('attendsure_user_profile').catch(() => null);
+  if (primary) return primary;
+  if (Platform.OS === 'web') return null;
+  const store = getSecureStore();
+  if (!store) return null;
+  try {
+    const backup = await store.getItemAsync(SECURE_USER_PROFILE_KEY);
+    if (backup) {
+      await AsyncStorage.setItem('attendsure_user_profile', backup).catch(() => {});
+      return backup;
+    }
+  } catch {}
+  return null;
+}
+
 export async function clearUserScopedStorageCaches(
   options: { preserveOfflineQueues?: boolean } = {}
 ): Promise<void> {
   try {
     const allKeys = await AsyncStorage.getAllKeys().catch(() => [] as readonly string[]);
     const dynamicKeys = allKeys.filter((k) =>
-      USER_SCOPED_PREFIXES.some((prefix) => k.startsWith(prefix))
+      USER_SCOPED_PREFIXES.some((prefix) => k.startsWith(prefix)) ||
+      k.startsWith('attendsure_cached_report_sections_')
     );
     const staticKeys = options.preserveOfflineQueues
       ? USER_SCOPED_STATIC_CACHE_KEYS.filter((k) => !OFFLINE_QUEUE_KEYS.has(k))
@@ -240,6 +464,9 @@ export async function clearUserScopedStorageCaches(
     if (toRemove.length > 0) {
       await AsyncStorage.multiRemove(toRemove).catch(() => {});
     }
+    if (!options.preserveOfflineQueues) {
+      await dbClearAllOfflineTables().catch(() => {});
+    }
     DeviceEventEmitter.emit(OFFLINE_QUEUE_CHANGED_EVENT);
   } catch {}
 }
@@ -247,6 +474,10 @@ export async function clearUserScopedStorageCaches(
 export async function clearStoredAuthTokens(
   options: { preserveOfflineQueues?: boolean } = {}
 ): Promise<void> {
+  memoryAccessToken = null;
+  memoryRefreshToken = null;
+  authSessionGeneration += 1;
+
   await AsyncStorage.multiRemove([
     AUTH_TOKEN_KEY,
     REFRESH_TOKEN_KEY,
@@ -270,6 +501,9 @@ export async function clearStoredAuthTokens(
     try {
       await store.deleteItemAsync(REFRESH_TOKEN_KEY);
     } catch {}
+    try {
+      await store.deleteItemAsync(SECURE_USER_PROFILE_KEY);
+    } catch {}
   }
 }
 
@@ -286,15 +520,44 @@ let inFlightRefreshPromise: Promise<TokenRefreshResult> | null = null;
  * Distinguishes server rejection (HTTP 400/401/403) from offline/network errors
  * so Airplane Mode or temporary signal drops never log the teacher out.
  */
-export async function refreshAccessTokenDetailed(): Promise<TokenRefreshResult> {
+export async function refreshAccessTokenDetailed(
+  failedAccessToken?: string | null
+): Promise<TokenRefreshResult> {
+  const cleanFailedAccess = sanitizeToken(failedAccessToken);
+  if (cleanFailedAccess) {
+    const currentAccess = await readStoredAccessToken();
+    if (
+      currentAccess &&
+      currentAccess !== cleanFailedAccess &&
+      isJwtString(currentAccess) &&
+      !isJwtExpiringSoon(currentAccess)
+    ) {
+      return { accessToken: currentAccess, rejectedByServer: false, offline: false };
+    }
+  }
+
   if (inFlightRefreshPromise) {
     return inFlightRefreshPromise;
   }
 
+  const refreshStartGeneration = authSessionGeneration;
+
   inFlightRefreshPromise = (async (): Promise<TokenRefreshResult> => {
-    const refreshToken = await readStoredRefreshToken();
+    // Never attempt remote token refresh while Wi-Fi and mobile data are off!
+    const connected = await isDeviceConnected();
+    if (!connected) {
+      return { accessToken: null, rejectedByServer: false, offline: true };
+    }
+
+    let refreshToken = await readStoredRefreshToken();
     if (!refreshToken) {
-      return { accessToken: null, rejectedByServer: true, offline: false };
+      // Retry once after brief pause in case Android KeyStore was waking up from screen lock
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      refreshToken = await readStoredRefreshToken();
+    }
+    if (!refreshToken) {
+      // Never auto-logout on a transient KeyStore read miss — treat as temporarily unavailable
+      return { accessToken: null, rejectedByServer: false, offline: true };
     }
 
     try {
@@ -315,17 +578,37 @@ export async function refreshAccessTokenDetailed(): Promise<TokenRefreshResult> 
         }
       );
 
+      syncServerClockFromHeaders(res.headers as Record<string, unknown>);
+
+      // Never overwrite tokens if the user signed out or switched accounts while refresh was in flight
+      if (authSessionGeneration !== refreshStartGeneration) {
+        const latestAccess = await readStoredAccessToken();
+        return {
+          accessToken: latestAccess && isJwtString(latestAccess) ? latestAccess : null,
+          rejectedByServer: false,
+          offline: false,
+        };
+      }
+
       const nextAccess = sanitizeToken(res.data?.access);
       const nextRefresh = sanitizeToken(res.data?.refresh) || refreshToken;
       if (!nextAccess) {
-        return { accessToken: null, rejectedByServer: true, offline: false };
+        // Malformed or proxy-rewritten 200 response: treat as offline/retryable, never wipe session
+        return { accessToken: null, rejectedByServer: false, offline: true };
       }
 
       await saveAuthTokens(nextAccess, nextRefresh);
       return { accessToken: nextAccess, rejectedByServer: false, offline: false };
     } catch (err: unknown) {
-      const status = (err as { response?: { status?: number } })?.response?.status;
-      if (status === 400 || status === 401 || status === 403) {
+      if (authSessionGeneration !== refreshStartGeneration) {
+        const latestAccess = await readStoredAccessToken();
+        return {
+          accessToken: latestAccess && isJwtString(latestAccess) ? latestAccess : null,
+          rejectedByServer: false,
+          offline: false,
+        };
+      }
+      if (isConfirmedRefreshRejection(err)) {
         return { accessToken: null, rejectedByServer: true, offline: false };
       }
       return { accessToken: null, rejectedByServer: false, offline: true };
@@ -351,13 +634,14 @@ export async function refreshAccessToken(): Promise<string | null> {
  * Falls back to the stored token while offline so Airplane Mode never wipes the session.
  */
 export async function getValidAccessToken(forceRefresh = false): Promise<string | null> {
+  const startGeneration = authSessionGeneration;
   const access = await readStoredAccessToken();
   if (!forceRefresh && access && isJwtString(access) && !isJwtExpiringSoon(access)) {
     return access;
   }
-  const refreshed = await refreshAccessTokenDetailed();
+  const refreshed = await refreshAccessTokenDetailed(forceRefresh ? null : access);
   if (refreshed.accessToken) return refreshed.accessToken;
-  if (refreshed.rejectedByServer) {
+  if (refreshed.rejectedByServer && authSessionGeneration === startGeneration) {
     await clearStoredAuthTokens({ preserveOfflineQueues: true }).catch(() => {});
     notifyAuthExpired();
     return null;
@@ -401,6 +685,19 @@ export const apiClient = axios.create({
 
 apiClient.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
+    // 0. Fast-fail cleanly when Wi-Fi and mobile data are off so background timers
+    // never open dead OkHttp sockets, DNS threads, or 8-second hangs while offline.
+    const onlineNow = liveConnectedState === true ? true : await isDeviceConnected();
+    if (!onlineNow) {
+      return Promise.reject(
+        new AxiosError(
+          'Offline mode — phone has no active internet connection.',
+          'ERR_OFFLINE',
+          config
+        )
+      );
+    }
+
     // 1. Resolve and sanitize base URL (guarantees no trailing slashes or /api)
     const rawBaseUrl = await getServerBaseUrl();
     const resolvedBase = cleanUrl(rawBaseUrl);
@@ -464,8 +761,9 @@ apiClient.interceptors.response.use(
     if (error.response?.headers) {
       syncServerClockFromHeaders(error.response.headers as Record<string, unknown>);
     }
-    // Never retry or invalidate server cache when a request was intentionally cancelled on unmount
-    if (axios.isCancel(error) || error.code === 'ERR_CANCELED') {
+    // Never retry or invalidate server cache when a request was intentionally cancelled
+    // on unmount or short-circuited while the phone is offline.
+    if (axios.isCancel(error) || error.code === 'ERR_CANCELED' || error.code === 'ERR_OFFLINE') {
       return Promise.reject(error);
     }
 
@@ -480,25 +778,29 @@ apiClient.interceptors.response.use(
     if (error.response?.status === 401 && originalRequest) {
       const reqUrl = String(originalRequest.url || '');
       if (!isAuthLifecyclePath(reqUrl)) {
+        const failedAccessToken = extractBearerToken(originalRequest.headers);
+        const startGeneration = authSessionGeneration;
+
         if (!originalRequest._authRefreshed) {
           originalRequest._authRefreshed = true;
-          const refreshOutcome = await refreshAccessTokenDetailed();
+          const refreshOutcome = await refreshAccessTokenDetailed(failedAccessToken);
           if (refreshOutcome.accessToken) {
-            originalRequest.headers = originalRequest.headers || {};
-            originalRequest.headers.Authorization = `Bearer ${refreshOutcome.accessToken}`;
+            originalRequest.headers = originalRequest.headers || ({} as InternalAxiosRequestConfig['headers']);
+            setAuthorizationHeader(originalRequest.headers, refreshOutcome.accessToken);
             return apiClient(originalRequest);
           }
-          // Only sign out if the server explicitly rejected the refresh token — never on offline/network drop.
+          // Only sign out if the server explicitly rejected the refresh token for the CURRENT session —
+          // never on offline/network drop or a stale request from a prior login.
           // Preserve unsynced offline QR scans so signing back in uploads them safely without data loss.
-          if (refreshOutcome.rejectedByServer) {
+          if (refreshOutcome.rejectedByServer && authSessionGeneration === startGeneration) {
             await clearStoredAuthTokens({ preserveOfflineQueues: true });
             notifyAuthExpired();
           }
           return Promise.reject(error);
         }
 
-        await clearStoredAuthTokens({ preserveOfflineQueues: true });
-        notifyAuthExpired();
+        // Never clear tokens on a second 401 without an explicit HTTP 401 JSON rejection
+        // from the refresh endpoint (offline drops or transient 401 races must preserve the session).
       }
       return Promise.reject(error);
     }
@@ -518,6 +820,12 @@ apiClient.interceptors.response.use(
       Boolean((originalRequest as { _allowNetworkRetry?: boolean } | undefined)?._allowNetworkRetry);
 
     if (isNetworkError && originalRequest && isSafeRetryMethod) {
+      // Never probe or retry dead requests while the phone has no Wi-Fi or mobile data
+      const stillOnline = await isDeviceConnected().catch(() => false);
+      if (!stillOnline) {
+        return Promise.reject(error);
+      }
+
       originalRequest._retryCount = originalRequest._retryCount || 0;
 
       if (originalRequest._retryCount < 1) {

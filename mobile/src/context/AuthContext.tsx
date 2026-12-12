@@ -9,7 +9,7 @@
  */
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { clearMobileExportCache } from '../utils/mobileExport';
 import {
@@ -18,17 +18,24 @@ import {
   clearUserScopedStorageCaches,
   getValidAccessToken,
   hasStoredJwtSession,
+  isDeviceConnected,
   isJwtString,
   onAuthExpired,
+  readCachedUserProfileSecure,
   readStoredAccessToken,
   readStoredRefreshToken,
   saveAuthTokens,
+  saveCachedUserProfileSecure,
 } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { stopPassivePresenceTracking } from '../services/backgroundLocation';
 import { getOrCreateDeviceUuid } from '../services/deviceService';
 import { getRealDeviceModel, resetTelemetryState } from '../services/telemetryService';
-import { resetOfflineQueueState } from '../services/offlineQueue';
+import { clearAllOfflineQueuesAndCaches, resetOfflineQueueState } from '../services/offlineQueue';
+import {
+  clearPrivateOfflineMedia,
+  prefetchMobileOfflineBundle,
+} from '../utils/offlineMediaCache';
 
 const USER_CACHE_KEY = 'attendsure_user_profile';
 const ALLOWED_ROLES = new Set(['ADMIN', 'PRINCIPAL', 'DEPT_HEAD', 'TEACHER']);
@@ -169,13 +176,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     abortRef.current = controller;
 
     try {
+      // When offline (Wi-Fi and mobile data off), preserve the signed-in teacher session
+      // without attempting remote refresh or clearing cached credentials.
+      const connected = await isDeviceConnected();
+      if (!connected) {
+        return;
+      }
+
       const validAccess = await getValidAccessToken(false);
       if (!validAccess || !isJwtString(validAccess)) {
-        const stillHasSession = await hasStoredJwtSession();
-        if (!stillHasSession && isMountedRef.current) {
-          setUser(null);
-          setToken(null);
-        }
         return;
       }
 
@@ -186,24 +195,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const serializedNext = JSON.stringify(normalized);
         setUser((prev) => (prev && JSON.stringify(prev) === serializedNext ? prev : normalized));
         setToken((prev) => (prev === latestAccess ? prev : latestAccess));
-        await AsyncStorage.setItem(USER_CACHE_KEY, serializedNext);
+        await saveCachedUserProfileSecure(serializedNext);
       }
     } catch (err: unknown) {
-      const anyErr = err as { response?: { status?: number }; code?: string };
+      const anyErr = err as { code?: string };
       if (anyErr?.code === 'ERR_CANCELED') return;
-      const status = anyErr?.response?.status;
-      // Only clear the session on explicit server rejection (401/403).
-      // Network/offline errors keep the cached teacher session active for Airplane Mode.
-      if (status === 401 || status === 403) {
-        const stillHasSession = await hasStoredJwtSession();
-        if (!stillHasSession) {
-          await clearStoredAuthTokens({ preserveOfflineQueues: true });
-          if (isMountedRef.current) {
-            setUser(null);
-            setToken(null);
-          }
-        }
-      }
+      // Never clear auth tokens on offline/network errors, 403, or 5xx responses.
+      // Confirmed refresh-token 401 rejections are handled solely via onAuthExpired().
     } finally {
       isRefreshingRef.current = false;
     }
@@ -216,7 +214,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const [storedAccess, storedRefresh, cachedUserStr] = await Promise.all([
           readStoredAccessToken(),
           readStoredRefreshToken(),
-          AsyncStorage.getItem(USER_CACHE_KEY),
+          readCachedUserProfileSecure(),
         ]);
 
         const hasValidJwt = isJwtString(storedAccess) || isJwtString(storedRefresh);
@@ -228,8 +226,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setToken(localToken);
             setUser(parsedUser);
             setLoading(false);
-            // Silently refresh JWT & user profile in background when internet is available
-            void refreshUser();
+            // Silently refresh JWT & user profile in background only when internet is available
+            void isDeviceConnected().then((connected) => {
+              if (connected && isMountedRef.current) {
+                void refreshUser();
+              }
+            });
             return;
           } catch {
             // Fall through to online refresh if cached user JSON was corrupted
@@ -272,8 +274,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     });
 
+    // Silently renew expiring JWT access tokens when returning to the app after screen lock or backgrounding.
+    // Never logs out on offline/network errors; users stay logged in until they explicitly tap Logout.
+    let lastAppState: AppStateStatus = (AppState.currentState || 'active') as AppStateStatus;
+    const appResumeSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      const becameActive = lastAppState !== 'active' && nextState === 'active';
+      lastAppState = nextState;
+      if (becameActive) {
+        void Promise.all([hasStoredJwtSession(), isDeviceConnected()])
+          .then(([hasSession, connected]) => {
+            if (!hasSession || !connected || !isMountedRef.current) return;
+            return getValidAccessToken(false).then((fresh) => {
+              if (fresh && isMountedRef.current) {
+                setToken((prev) => (prev === fresh ? prev : fresh));
+              }
+            });
+          })
+          .catch(() => {});
+      }
+    });
+
     return () => {
       unsubscribeAuthExpired();
+      appResumeSub.remove();
     };
   }, [refreshUser]);
 
@@ -343,17 +366,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resetTelemetryState();
         resetOfflineQueueState();
         clearMobileExportCache();
+        await clearPrivateOfflineMedia().catch(() => {});
         await clearUserScopedStorageCaches();
       }
       await AsyncStorage.setItem('attendsure_last_offline_owner_id', String(normalizedUser.id));
     } catch {}
     await saveAuthTokens(receivedAccess, receivedRefresh);
-    await AsyncStorage.setItem(USER_CACHE_KEY, JSON.stringify(normalizedUser));
+    await saveCachedUserProfileSecure(JSON.stringify(normalizedUser));
 
     setToken(receivedAccess);
     setUser(normalizedUser);
 
     refreshUser().catch(() => {});
+    void prefetchMobileOfflineBundle(normalizedUser, { force: true });
   };
 
   const logout = async (): Promise<void> => {
@@ -370,6 +395,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })
       .catch(() => {});
 
+    await clearPrivateOfflineMedia().catch(() => {});
+    await clearAllOfflineQueuesAndCaches().catch(() => {});
     await clearStoredAuthTokens();
     setToken(null);
     setUser(null);
@@ -384,7 +411,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       nextUser.photo_url = updatedFields.photo ?? null;
     }
     setUser(nextUser);
-    await AsyncStorage.setItem(USER_CACHE_KEY, JSON.stringify(nextUser));
+    await saveCachedUserProfileSecure(JSON.stringify(nextUser));
   };
 
   const updateSessionToken = async (

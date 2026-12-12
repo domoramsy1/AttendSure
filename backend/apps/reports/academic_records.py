@@ -17,7 +17,10 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.models import TeacherProfile
-from apps.accounts.selectors import resolve_teacher_for_user
+from apps.accounts.selectors import (
+    get_dept_head_section_ids,
+    resolve_teacher_for_user,
+)
 from apps.school.models import ClassPeriod, GradeLevel, SchoolYear, Section
 from apps.school.selectors import format_section_label, get_school_metadata
 from apps.students.models import (
@@ -29,7 +32,7 @@ from apps.students.models import (
 from common.cache_utils import get_cache_version, get_or_compute_cached, request_cache_host
 from common.exceptions import AppError
 from common.media import build_media_url
-from common.permissions import is_school_leader
+from common.permissions import is_admin_or_principal, is_department_head, is_school_leader
 from common.sorting import (
     extract_grade_number,
     extract_school_year_start,
@@ -161,11 +164,12 @@ def get_teacher_all_section_ids(teacher: TeacherProfile | None) -> set[int]:
 def resolve_student_scope(user) -> dict[str, Any]:
     """
     Resolve RBAC scope for student academic records & student attendance history.
-    - Leaders (ADMIN, PRINCIPAL, DEPT_HEAD): full school-wide access.
+    - Executive Leaders (ADMIN, PRINCIPAL): full school-wide access.
+    - Department Head (DEPT_HEAD): strictly sections within their department.
     - Teaching TEACHER / Adviser: strictly sections they advise or teach.
     - Non-teaching TEACHER: denied (HTTP 403).
     """
-    if is_school_leader(user):
+    if is_admin_or_principal(user):
         return {
             "is_leader": True,
             "teacher": resolve_teacher_for_user(user),
@@ -173,6 +177,15 @@ def resolve_student_scope(user) -> dict[str, Any]:
         }
 
     teacher = resolve_teacher_for_user(user)
+    if is_department_head(user):
+        return {
+            "is_leader": False,
+            "teacher": teacher,
+            "allowed_section_ids": (
+                get_dept_head_section_ids(teacher, include_historical=True) if teacher else set()
+            ),
+        }
+
     if not teacher or not teacher.can_handle_classes:
         raise AppError(
             "FORBIDDEN",
@@ -471,7 +484,9 @@ def get_filter_metadata(
     strictly scoped to the authenticated user's role.
     """
     leader = is_school_leader(user)
-    scope_key = "leader" if leader else f"u{getattr(user, 'id', 0)}"
+    exec_leader = is_admin_or_principal(user)
+    dept_head = is_department_head(user)
+    scope_key = "leader" if exec_leader else f"u{getattr(user, 'id', 0)}"
     cache_key = (
         f"reports:filter_meta:vs{get_cache_version('school')}"
         f":{scope_key}:sy{school_year_id}:gl{grade_level_id}:hist{int(include_historical)}"
@@ -511,19 +526,26 @@ def get_filter_metadata(
         if not include_historical:
             sec_qs = sec_qs.filter(is_active=True)
 
-        if not leader:
-            allowed_ids = get_teacher_all_section_ids(own_teacher)
+        if not exec_leader:
+            if dept_head:
+                allowed_ids = (
+                    get_dept_head_section_ids(own_teacher, include_historical=include_historical)
+                    if own_teacher
+                    else set()
+                )
+            else:
+                allowed_ids = get_teacher_all_section_ids(own_teacher)
             sec_qs = sec_qs.filter(id__in=allowed_ids)
 
         all_scoped_sections = list(sec_qs)
 
-        if not leader:
+        if not exec_leader:
             scoped_sy_ids = {s.school_year_id for s in all_scoped_sections if s.school_year_id}
             filtered_sy = [sy for sy in ordered_sy if sy.id in scoped_sy_ids or sy.is_active]
         else:
             filtered_sy = ordered_sy
 
-        if leader:
+        if exec_leader:
             grades_raw = list(GradeLevel.objects.all())
         else:
             scoped_grade_ids = {s.grade_level_id for s in all_scoped_sections if s.grade_level_id}

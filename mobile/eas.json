@@ -1,9 +1,23 @@
 {
   "cli": {
     "version": ">= 12.0.0",
-    "appVersionSource": "remote"
+    "appVersionSource": "local"
   },
   "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "ios": {
+        "simulator": false
+      },
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1",
+        "EXPO_PUBLIC_ALLOW_CLEARTEXT_LAN": "true"
+      }
+    },
     "preview": {
       "distribution": "internal",
       "android": {
@@ -13,7 +27,8 @@
         "simulator": false
       },
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1"
+        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1",
+        "EXPO_PUBLIC_ALLOW_CLEARTEXT_LAN": "false"
       }
     },
     "ios-simulator": {
@@ -21,7 +36,8 @@
         "simulator": true
       },
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1"
+        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1",
+        "EXPO_PUBLIC_ALLOW_CLEARTEXT_LAN": "false"
       }
     },
     "production": {
@@ -33,7 +49,21 @@
         "simulator": false
       },
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1"
+        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1",
+        "EXPO_PUBLIC_ALLOW_CLEARTEXT_LAN": "false"
+      }
+    },
+    "production-store": {
+      "distribution": "store",
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "ios": {
+        "simulator": false
+      },
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1",
+        "EXPO_PUBLIC_ALLOW_CLEARTEXT_LAN": "false"
       }
     }
   }

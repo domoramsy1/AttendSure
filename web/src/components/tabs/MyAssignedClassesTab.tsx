@@ -269,8 +269,8 @@ export const MyAssignedClassesTab: React.FC = () => {
       const controller = new AbortController();
       abortRef.current = controller;
 
-      const baseParams: Record<string, string | number> = {};
-      if (viewScope === 'ALL_CLASSES') baseParams.mode = 'all';
+      const baseParams: Record<string, string | number> =
+        viewScope === 'ALL_CLASSES' ? { mode: 'all' } : { mine_only: 1 };
 
       const cached = !bypassCache
         ? peekApiCache(API_ROUTES.attendance.classes, Object.keys(baseParams).length ? baseParams : undefined)
@@ -343,7 +343,12 @@ export const MyAssignedClassesTab: React.FC = () => {
     await copy(val, val);
   };
 
-  const cleanSearch = useMemo(() => sanitizeInput(searchQuery, 60).toLowerCase(), [searchQuery]);
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState<string>('');
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearchQuery(searchQuery), 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+  const cleanSearch = useMemo(() => sanitizeInput(debouncedSearchQuery, 60).toLowerCase(), [debouncedSearchQuery]);
 
   const filteredStudents = useMemo(() => {
     if (!selectedClass) return [];
@@ -811,7 +816,7 @@ export const MyAssignedClassesTab: React.FC = () => {
               ariaLabel="Attendance Status Filter"
             />
 
-            <div style={{ position: 'relative', width: 240 }}>
+            <div style={{ position: 'relative', width: '100%', maxWidth: 240 }}>
               <Search
                 size={14}
                 color={tokens.textMuted}
@@ -873,8 +878,8 @@ export const MyAssignedClassesTab: React.FC = () => {
             No students match your current filter. Clear the search box or switch back to All to see the full class list.
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', minWidth: 720, borderCollapse: 'collapse', textAlign: 'left' }}>
+          <div className="as-scroll-x" style={{ overflowX: 'auto' }}>
+            <table className="as-mobile-cards" style={{ width: '100%', minWidth: 720, borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead>
                 <tr>
                   <th style={{ ...ui.th, width: 38, textAlign: 'center' }}>
@@ -907,7 +912,7 @@ export const MyAssignedClassesTab: React.FC = () => {
               <tbody>
                 {filteredStudents.map((st) => (
                   <tr key={st.id || st.lrn}>
-                    <td style={{ ...ui.td, textAlign: 'center' }}>
+                    <td data-label="Select" style={{ ...ui.td, textAlign: 'center' }}>
                       <input
                         type="checkbox"
                         aria-label={`Select ${st.name}`}
@@ -916,7 +921,7 @@ export const MyAssignedClassesTab: React.FC = () => {
                         style={{ cursor: 'pointer' }}
                       />
                     </td>
-                    <td style={ui.td}>
+                    <td data-label="Student" style={ui.td}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <ProfileAvatar photoUrl={st.photo_url} name={st.name} size={36} iconSize={17} />
                         <div>
@@ -931,7 +936,7 @@ export const MyAssignedClassesTab: React.FC = () => {
                       </div>
                     </td>
 
-                    <td style={ui.td}>
+                    <td data-label="LRN" style={ui.td}>
                       <div
                         style={{
                           display: 'inline-flex',
@@ -952,6 +957,7 @@ export const MyAssignedClassesTab: React.FC = () => {
                         <span>{st.lrn}</span>
                         <button
                           type="button"
+                          data-compact="true"
                           onClick={() => handleCopy(st.lrn)}
                           title="Copy LRN"
                           aria-label={`Copy LRN ${st.lrn}`}
@@ -966,7 +972,7 @@ export const MyAssignedClassesTab: React.FC = () => {
                       </div>
                     </td>
 
-                    <td style={ui.td}>
+                    <td data-label="Room & Time" style={ui.td}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, color: tokens.textPrimary, fontSize: fonts.size.sm }}>
                         <MapPin size={13} color={brand.primary} />
                         <span>{selectedClass?.room_number || '—'}</span>
@@ -977,7 +983,7 @@ export const MyAssignedClassesTab: React.FC = () => {
                       </div>
                     </td>
 
-                    <td style={ui.td}>
+                    <td data-label="QR ID Card" style={ui.td}>
                       {st.qr_token ? (
                         <span
                           style={{
@@ -1009,14 +1015,14 @@ export const MyAssignedClassesTab: React.FC = () => {
                       )}
                     </td>
 
-                    <td style={ui.td}>
+                    <td data-label="Guardian Contact" style={ui.td}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fonts.size.sm, color: tokens.textSecondary }}>
                         <Phone size={13} color={tokens.textMuted} />
                         <span>{st.guardian_contact || '—'}</span>
                       </div>
                     </td>
 
-                    <td style={ui.td}>
+                    <td data-label="Attendance Today" style={ui.td}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         {renderStatusPill(st.attendance_status)}
                         {canEditAttendance && (
@@ -1050,6 +1056,7 @@ export const MyAssignedClassesTab: React.FC = () => {
                         {canEditAttendance && st.attendance_record_id && (
                           <button
                             type="button"
+                            data-compact="true"
                             disabled={savingStudentId === st.id}
                             onClick={() => handleClearAttendance(st)}
                             title="Clear today's attendance record"
@@ -1069,7 +1076,7 @@ export const MyAssignedClassesTab: React.FC = () => {
                       </div>
                     </td>
 
-                    <td style={{ ...ui.td, textAlign: 'right' }}>
+                    <td data-label="ID Card" style={{ ...ui.td, textAlign: 'right' }}>
                       <button
                         type="button"
                         onClick={() => setBadgeStudent(st)}

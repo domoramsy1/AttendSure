@@ -37,6 +37,15 @@ def is_admin_or_principal(user) -> bool:
     )
 
 
+def is_department_head(user) -> bool:
+    return bool(
+        user
+        and user.is_authenticated
+        and not user.is_superuser
+        and get_user_role(user) == "DEPT_HEAD"
+    )
+
+
 def is_school_leader(user) -> bool:
     return bool(
         user

@@ -4,6 +4,7 @@
 # D:\AttendSure\backend\common\security.py
 
 import time
+from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
 from django.http import JsonResponse
@@ -53,7 +54,7 @@ class ApiSecurityMiddleware:
 
         response["X-Content-Type-Options"] = "nosniff"
         response["X-Frame-Options"] = "DENY"
-        response["Referrer-Policy"] = "same-origin"
+        response["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response["Permissions-Policy"] = "camera=(self), geolocation=(self), microphone=()"
         if request.path.startswith("/api/"):
             response["X-Server-Time-Ms"] = str(int(time.time() * 1000))
@@ -94,6 +95,7 @@ def database_health_view(request):
             "ok": True,
             "status": "CONNECTED",
             "database": "CONNECTED",
+            "version": getattr(settings, "APP_VERSION", "1.0.0"),
             "latency_ms": latency_ms,
             "server_time_ms": int(time.time() * 1000),
             "server_time_iso": now_local.isoformat(),

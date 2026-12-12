@@ -57,6 +57,7 @@ import {
   AlertTriangle,
   Send,
   SlidersHorizontal,
+  Smartphone,
 } from 'lucide-react';
 
 const DEFAULT_DTR_PAGE_SETUP: PageSetupConfig = {
@@ -1127,6 +1128,24 @@ export const DTRTab: React.FC = () => {
       {!dtrData?.dept_head_approved && (
         <style>{`@media print { #csc-form-48-front, #csc-form-48-back { display: none !important; } }`}</style>
       )}
+
+      <div
+        className="as-mobile-only-banner no-print"
+        style={{
+          ...ui.subtleBox,
+          backgroundColor: tokens.primaryLight,
+          borderColor: brand.primary,
+          alignItems: 'flex-start',
+          gap: 10,
+          padding: '10px 14px',
+        }}
+      >
+        <Smartphone size={17} color={brand.primary} style={{ flexShrink: 0, marginTop: 2 }} />
+        <div style={{ fontSize: '0.76rem', lineHeight: 1.45, color: tokens.textPrimary }}>
+          <strong style={{ color: brand.primary }}>Daily Teacher Time In / Out:</strong> Use the installed{' '}
+          <strong>AttendSure Mobile App</strong> on your registered phone for on-device face/lock verification and campus GPS check-in. Swipe sideways on the table below to view all columns.
+        </div>
+      </div>
 
       {dtrData && (
         <div

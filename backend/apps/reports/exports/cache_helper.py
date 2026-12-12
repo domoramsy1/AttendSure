@@ -13,7 +13,7 @@ from django.http import HttpResponse, HttpResponseNotModified
 from django.utils import timezone
 
 from common import cache_utils
-from common.permissions import is_school_leader
+from common.permissions import is_admin_or_principal
 
 DEFAULT_EXPORT_CACHE_TIMEOUT = 240
 
@@ -43,7 +43,7 @@ def resolve_export_scope_key(user, *, include_user_signatory: bool = False) -> s
       whose rendered bytes do not depend on the requesting user's identity.
     """
     user_id = getattr(user, "id", None) or "anon"
-    if include_user_signatory or not is_school_leader(user):
+    if include_user_signatory or not is_admin_or_principal(user):
         return f"u:{user_id}"
     return "leader"
 

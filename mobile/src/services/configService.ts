@@ -469,26 +469,26 @@ export async function purgeLegacySchoolCacheOnce(): Promise<void> {
 async function runServerDiscovery(): Promise<string> {
   await purgeLegacySchoolCacheOnce();
 
-  // Honor explicit manual override saved in ServerConfigModal (works for both Cloudflare HTTPS and Local LAN)
+  // In production builds, always connect strictly to the build-time HTTPS server
+  // (EXPO_PUBLIC_API_BASE_URL -> https://attendsure.app) and clear any legacy runtime overrides.
+  if (!__DEV__) {
+    const pinnedProdUrl = getDefaultProductionUrl();
+    cachedUrl = pinnedProdUrl;
+    lastCacheTime = Date.now();
+    AsyncStorage.removeItem(CUSTOM_SERVER_URL_KEY).catch(() => {});
+    AsyncStorage.setItem(SERVER_URL_STORAGE_KEY, pinnedProdUrl).catch(() => {});
+    return pinnedProdUrl;
+  }
+
+  // In local development (__DEV__), allow local LAN override or Metro-host discovery
   try {
     const customOverride = await AsyncStorage.getItem(CUSTOM_SERVER_URL_KEY);
-    if (customOverride) {
-      if (!__DEV__) {
-        const checked = validateProductionServerUrl(customOverride);
-        if (checked.ok && checked.normalized) {
-          cachedUrl = checked.normalized;
-          lastCacheTime = Date.now();
-          AsyncStorage.setItem(SERVER_URL_STORAGE_KEY, checked.normalized).catch(() => {});
-          return checked.normalized;
-        }
-        await AsyncStorage.removeItem(CUSTOM_SERVER_URL_KEY).catch(() => {});
-      } else if (isValidServerUrl(customOverride)) {
-        const normalizedDev = cleanUrl(customOverride);
-        cachedUrl = normalizedDev;
-        lastCacheTime = Date.now();
-        AsyncStorage.setItem(SERVER_URL_STORAGE_KEY, normalizedDev).catch(() => {});
-        return normalizedDev;
-      }
+    if (customOverride && isValidServerUrl(customOverride)) {
+      const normalizedDev = cleanUrl(customOverride);
+      cachedUrl = normalizedDev;
+      lastCacheTime = Date.now();
+      AsyncStorage.setItem(SERVER_URL_STORAGE_KEY, normalizedDev).catch(() => {});
+      return normalizedDev;
     }
   } catch {}
 

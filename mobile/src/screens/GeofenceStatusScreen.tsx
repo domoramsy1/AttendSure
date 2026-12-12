@@ -40,6 +40,7 @@ import CampusRadarCard from '../components/geofence/CampusRadarCard';
 import CampusAlertsCard from '../components/geofence/CampusAlertsCard';
 import LiveTeachersDirectoryCard from '../components/geofence/LiveTeachersDirectoryCard';
 import EditBoundaryModal from '../components/geofence/EditBoundaryModal';
+import BackgroundTrackingSetupCard from '../components/common/BackgroundTrackingSetupCard';
 import MobileExportBar from '../components/common/MobileExportBar';
 import {
   downloadMobileAuthenticatedExport,
@@ -455,6 +456,8 @@ export const GeofenceStatusScreen: React.FC<GeofenceStatusScreenProps> = ({ onNa
           statusMeta={statusMeta}
         />
 
+        <BackgroundTrackingSetupCard compact />
+
         {/* Live Distance & Zone Card */}
         <View style={styles.card}>
           <View style={styles.cardRowBetween}>
@@ -561,10 +564,11 @@ export const GeofenceStatusScreen: React.FC<GeofenceStatusScreenProps> = ({ onNa
 
         {allowResolveAlerts && (
           <View style={[styles.card, { paddingVertical: 12 }]}>
-            <View style={styles.cardRowBetween}>
+            <View style={{ gap: 8 }}>
               <Text style={styles.cardLabel}>CAMPUS ALERTS REPORT</Text>
               <MobileExportBar
                 compact
+                fullWidth
                 onPrint={() => void handleExportLoafingReport('print')}
                 onExport={(fmt) => void handleExportLoafingReport(fmt)}
                 loadingFormat={exportingAlertsFmt}

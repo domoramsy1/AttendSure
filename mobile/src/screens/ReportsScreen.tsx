@@ -18,7 +18,6 @@ import {
   ActivityIndicator,
   Platform,
   TextInput,
-  Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -110,6 +109,9 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ embedded = false }
   const monthScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
 
   const currentUser = user as Record<string, any> | null;
+  const sectionsCacheKey = currentUser?.id
+    ? `${SECTIONS_CACHE_KEY}_u${currentUser.id}`
+    : SECTIONS_CACHE_KEY;
   const isAdmin = canViewSf4(user);
   const allowDtrSwitcher = canViewTeacherDirectory(user);
   const canSeeClassReports = canViewReports(user);
@@ -211,7 +213,7 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ embedded = false }
     sectionsAbortRef.current = controller;
 
     try {
-      const cached = await AsyncStorage.getItem(SECTIONS_CACHE_KEY);
+      const cached = await AsyncStorage.getItem(sectionsCacheKey);
       if (cached && isMounted.current && !controller.signal.aborted) {
         const parsed: AssignedSectionOption[] = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -282,14 +284,14 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ embedded = false }
 
       const list = Array.from(map.values());
       setSections(list);
-      AsyncStorage.setItem(SECTIONS_CACHE_KEY, JSON.stringify(list)).catch(() => {});
+      AsyncStorage.setItem(sectionsCacheKey, JSON.stringify(list)).catch(() => {});
       if (list.length > 0) {
         setSelectedSectionId((prev) => prev ?? list[0].section_id);
       }
     } catch (err: unknown) {
       if (isCanceledError(err)) return;
     }
-  }, [isAdmin, allowDtrSwitcher]);
+  }, [isAdmin, allowDtrSwitcher, sectionsCacheKey]);
 
   const buildPrintPackBody = useCallback(
     (
@@ -696,34 +698,46 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({ embedded = false }
     setExportingFormat('print');
     try {
       if (isPrintPackTab(selectedTab)) {
-        const res = await apiClient.post(
-          ENDPOINTS.REPORT_PRINT_PACK,
-          buildPrintPackBody(selectedTab, 'html', 'PRINT')
-        );
-        const html = typeof res.data === 'string' ? res.data : res.data?.html || '';
-        const docTitle =
-          (typeof res.data === 'object' && res.data?.title) || `AttendSure_${selectedTab}`;
-        if (Platform.OS === 'web' && html) {
-          printMobileHtml(applyMobilePageSetupToHtml(html, pageSetup));
+        if (Platform.OS === 'web') {
+          const res = await apiClient.post(
+            ENDPOINTS.REPORT_PRINT_PACK,
+            buildPrintPackBody(selectedTab, 'html', 'PRINT')
+          );
+          const html = typeof res.data === 'string' ? res.data : res.data?.html || '';
+          if (html) {
+            printMobileHtml(applyMobilePageSetupToHtml(html, pageSetup));
+          }
         } else {
-          await Share.share({ title: docTitle, message: buildNativeReportSummary() });
+          const docTitle = `AttendSure_${selectedTab.toLowerCase()}_${packScope.toLowerCase()}`;
+          await downloadMobileAuthenticatedExport({
+            method: 'POST',
+            endpoint: ENDPOINTS.REPORT_PRINT_PACK,
+            format: 'pdf',
+            baseFilename: docTitle,
+            data: buildPrintPackBody(selectedTab, 'pdf', 'EXPORT', true),
+          });
         }
         return;
       }
 
-      const res = await apiClient.post(
-        ENDPOINTS.REPORT_EXPORT,
-        buildOfficialExportBody('html', 'PRINT')
-      );
-      const html = typeof res.data === 'string' ? res.data : res.data?.html || '';
       const monthName = FULL_MONTHS[selectedMonth - 1] || '';
 
-      if (Platform.OS === 'web' && html) {
-        printMobileHtml(applyMobilePageSetupToHtml(html, pageSetup));
+      if (Platform.OS === 'web') {
+        const res = await apiClient.post(
+          ENDPOINTS.REPORT_EXPORT,
+          buildOfficialExportBody('html', 'PRINT')
+        );
+        const html = typeof res.data === 'string' ? res.data : res.data?.html || '';
+        if (html) {
+          printMobileHtml(applyMobilePageSetupToHtml(html, pageSetup));
+        }
       } else {
-        await Share.share({
-          title: `AttendSure_${selectedTab}_${monthName}_${selectedYear}`,
-          message: buildNativeReportSummary(),
+        await downloadMobileAuthenticatedExport({
+          method: 'POST',
+          endpoint: ENDPOINTS.REPORT_EXPORT,
+          format: 'pdf',
+          baseFilename: `AttendSure_${selectedTab}_${monthName || 'Report'}_${selectedYear}`,
+          data: buildOfficialExportBody('pdf', 'EXPORT'),
         });
       }
     } catch (err: unknown) {

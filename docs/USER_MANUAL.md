@@ -1,7 +1,7 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Complete Step-by-Step User Manual
 
 **Document Version:** 1.0.0  
-**Effective Date:** December 11, 2026  
+**Effective Date:** December 12, 2026  
 **Works On:** Web Browser (Windows, macOS, Linux, Android, iOS), Desktop App (Windows `.exe`, macOS `.dmg`, Linux `.AppImage`/`.deb`), and Mobile App (Android & iOS)  
 **Clock Standard:** Philippine Standard Time (`Asia/Manila`, 12-hour AM/PM)
 
@@ -44,9 +44,9 @@ AttendSure works across three connected apps that share the same live school dat
 
 | App & Platform | Supported Operating Systems | Best Everyday Use |
 |---|---|---|
-| **Web Portal (Browser)** | **Windows 10/11, macOS, Linux, ChromeOS, Android & iOS** in Chrome, Edge, Firefox, or Safari (plus built-in or USB webcam for QR scanning). | Scanning student QR IDs in class, viewing Class Lists, bulk downloading 1080p PVC ID cards, printing DepEd School Forms (`SF1`, `SF2`, `SF4`), approving `CSC Form 48` DTRs, checking Academic Records, viewing the Campus Map, and editing School Settings. |
-| **Desktop App (Electron)** | **Windows** (`AttendSure-Setup.exe` / `AttendSure-Portable.exe`), **macOS** (Apple Silicon & Intel `.dmg` / `.zip`), and **Linux** (`.AppImage` / `.deb`). | Dedicated school office or classroom computer with instant native printing, clean file saving, built-in **Server Connection Switcher** (Cloudflare HTTPS or Local LAN), and full webcam access on every OS. |
-| **Mobile App (Expo / React Native)** | **Android (Android 10+)** and **iPhone / iPad (iOS 15+)** with active **phone screen lock** (Face Unlock, Fingerprint, PIN, or Pattern), GPS Location, and back camera. | **Required for Teacher Daily Time In & Time Out** (using your own bound phone + campus GPS), mobile student QR scanning, bulk/single ID cards, quick Exit Passes / Locator Slips, and fast leader approvals on the go. |
+| **Web Portal & Mobile PWA (`https://attendsure.app/`)** | **Windows 10/11, macOS 12+, Linux, ChromeOS, Android 10+ & iOS 15.4+** in Chrome 105+, Edge 105+, Firefox 115+, or Safari 15.4+ (plus built-in or USB webcam / phone camera for QR scanning). | Adapts automatically from full Desktop layout (`>= 1024px`) to a native Mobile App-style bottom navigation bar, stacked cards, and **"Add to Home Screen"** PWA on phones (`< 768px`). Supports classroom camera QR scanning, Class Lists, bulk 1080p PVC ID cards, DepEd School Forms (`SF1`, `SF2`, `SF4`), `CSC Form 48` DTRs, Campus Map (Roads & Satellite), and School Settings. |
+| **Desktop App (`v1.0.0` Electron)** | **Windows 10/11** (`AttendSure-Setup-v1.0.0.exe` / `AttendSure-Portable-v1.0.0-x64.exe`), **macOS 12+** (Apple Silicon & Intel `.dmg` / `.zip`), and **Linux** (`.AppImage` / `.deb`). | Dedicated school office or classroom computer with instant native printing, clean file saving directly to `Downloads`, automatic secure connection to `https://attendsure.app`, and full webcam access on every OS. |
+| **Mobile App (`v1.0.0` Expo / React Native)** | **Android (Android 10–15+)** and **iPhone / iPad (iOS 16.4+)** with active **phone screen lock** (Face Unlock, Fingerprint, PIN, or Pattern), GPS Location (**"Allow all the time"**), and back camera. | **Required for Teacher Daily Time In & Time Out** (using your own bound phone + campus GPS), always-on background campus tracking (even minimized, closed, or offline with automatic SQLite sync when internet returns), mobile student QR scanning strictly scoped to your assigned classes, direct-to-phone-`Downloads` report/ID saving (zero Share Sheet popup), offline-safe 30-day persistent sign-in until you explicitly tap Sign Out, quick Exit Passes / Locator Slips, and fast leader approvals on the go. |
 
 ### Phone Permissions to Allow Once (Mobile App)
 When you open AttendSure on your phone for the first time, allow these three permissions:
@@ -68,31 +68,27 @@ AttendSure works both **inside the school (even without internet)** and **remote
 | **On Another Laptop Connected to School Wi-Fi (Local Network)** | `http://<School-PC-IP>/` (for example, `http://192.168.100.9/`) | Fast local connection on campus Wi-Fi, even if internet drops. |
 | **From Home, Mobile Data, or Anywhere Outside School (Remote)** | **`https://attendsure.app`** (or a live Cloudflare Quick Tunnel link such as `https://your-school.trycloudflare.com`) | Safe encrypted `https://` connection. Webcam QR scanning and GPS work cleanly from any location. |
 
-> **Camera Reminder:** Web browsers only allow webcam access on `https://` links (like Cloudflare Tunnel), `http://localhost`, or inside the AttendSure Desktop App (Windows, macOS, and Linux).
+> **Camera Reminder:** Web browsers only allow webcam/phone camera access on `https://` links (like `https://attendsure.app/`), `http://localhost`, or inside the AttendSure Desktop and Mobile apps.
 
-**Step-by-Step: Switching Server Address on Web or Desktop App (Windows, macOS, Linux)**
-1. Open the AttendSure Sign-In screen on your browser or Electron Desktop App.
-2. Click the **Server Connection** button at the bottom of the Sign-In card.
-3. Choose **Remote HTTPS (`attendsure.app`)**, paste a live **Cloudflare Quick Tunnel** (`https://...trycloudflare.com`), or type your **Local School Wi-Fi** server address (`http://192.168.x.x:8000`).
-4. Click **Test Connection** to verify response time in milliseconds, then click **Save & Apply** (or **Reset to Auto** to let the browser follow its own address automatically).
+**Using AttendSure on a Phone Browser ("Add to Home Screen" PWA):**
+1. Open **`https://attendsure.app/`** in **Chrome (Android)** or **Safari (iPhone/iPad)**.
+2. The screen automatically switches to a clean **Mobile App-style layout** with a bottom navigation bar, slide-over More menu, stacked cards, and sideways-scrollable attendance matrices.
+3. To install it as a home-screen icon:
+   - **Android Chrome:** Tap the **⋮** menu at the top right → **Add to Home screen** / **Install app**.
+   - **iPhone / iPad Safari:** Tap the **Share** button → **Add to Home Screen**.
+4. **Browser vs. Installed Mobile App:** Classroom **Student QR Scanning** works smoothly right inside your mobile browser over HTTPS. **Teacher Daily Time In / Time Out** (on-device face/fingerprint/PIN check + campus GPS boundary with 1-to-1 phone binding) requires the installed **AttendSure Mobile App** on your registered phone.
 
 **Starting the School Host Server & Cloudflare Tunnel (Zero Docker — All Host OSes):**
-- **Windows Host:** Run `.\start_demo.ps1 -Mode cloudflare -TunnelToken "<TOKEN>" -PublicUrl "https://attendsure.app"` (permanent domain) or `.\start_demo.ps1` (Quick Tunnel).
-- **macOS / Linux Host:** Run `./scripts/start_all.sh --cloudflare --token "<TOKEN>" --public-url "https://attendsure.app"` (or `./scripts/start_cloudflare_tunnel.sh --sync-mobile-env` alongside the backend/web services).
+- **Windows Host:** Run `.\start_demo.ps1 -Mode cloudflare -TunnelToken "<TOKEN>" -PublicUrl "https://attendsure.app"`.
+- **macOS / Linux Host:** Run `./scripts/start_all.sh --cloudflare --token "<TOKEN>" --public-url "https://attendsure.app"`.
 
-### Option B: Connecting & Switching Server Address on the Mobile App
-AttendSure Mobile can connect to **both** your school Wi-Fi server and your remote Cloudflare Tunnel HTTPS link automatically:
-- When both addresses are saved in the app configuration, AttendSure automatically tests both and picks whichever connects fastest (**instant local Wi-Fi** when on campus; **secure Cloudflare HTTPS** when on mobile data or away from school).
-
-**Step-by-Step: How to Manually Change or Test the Server Address on Mobile**
-1. Open the AttendSure Mobile App.
-2. On the **Sign In** screen (or inside **Account → Settings**), tap the **Server Address** button (gear/server icon).
-3. You have three quick choices:
-   - **Tap a Quick Preset Pill (if shown):** Tap **Remote (HTTPS)** for your Cloudflare Tunnel link or **School Wi-Fi (LAN)** for your campus Wi-Fi server.
-   - **Type a New Address:** Paste your school's remote HTTPS link (`https://attendsure.app` or a `https://...trycloudflare.com` tunnel) or your school Wi-Fi IP (for example, `http://192.168.100.9:8000`).
-     - *Security Rule:* Remote internet links **must** start with `https://`. Plain `http://` is allowed only for private school Wi-Fi addresses (`192.168.x.x`, `10.x.x.x`, `172.16–31.x.x`, or `localhost`).
-   - **Restore Auto-Switching:** Tap **Reset Default** to let AttendSure automatically switch between School Wi-Fi and Remote HTTPS again.
-4. Tap **Save & Apply**. AttendSure tests the connection right away and shows **"Connected & Saved"** with the response time in milliseconds.
+### Option B: Connecting, Staying Signed In Offline & Downloading Files on the Installed Mobile App (`v1.0.0`)
+- **Zero Setup Required:** Production builds of the AttendSure Mobile App (`v1.0.0`) and Desktop App (`v1.0.0`) connect automatically over encrypted HTTPS to **`https://attendsure.app`** — no manual server addresses or technical settings are exposed on the Sign-In or Settings screens.
+- **Stay Signed In Even When Offline (30-Day Session):** Turning off Wi-Fi or mobile data will **never** log you out. The app displays *"Offline Mode — Saving on this phone. Will sync automatically when internet returns"*, keeps your student QR scans and on-duty GPS records safely in local SQLite storage, and uploads them automatically in chronological order once internet returns (*"Online — All Synced"*). Signing in on your phone also keeps your classroom laptop Web Portal session signed in.
+- **Always-On Background Campus Tracking (While on Duty):** On your first Time In, grant Location **"Allow all the time"** and set AttendSure Battery usage to **"Unrestricted"** in Android Settings so campus presence checks keep running reliably even when the app is minimized, screen-locked, closed, or temporarily offline (stops automatically when you tap **Time Out**).
+- **Strict Class & Advisory Access:** Subject teachers see and scan **only** their own assigned classes; homeroom advisers see **only** their own advisory section in **Advisory**, **SF1/SF2**, and **SARDO**; Department Heads see only teachers and classes in their own department.
+- **Stay Signed In Automatically:** Once you sign in on the Mobile App, you stay signed in across screen locks, app restarts, and temporary internet drops until you explicitly tap **Sign Out** (or a School Admin resets your account/password).
+- **Automatic Direct-to-Downloads Saving:** Whenever you tap **Export / Download** (`.pdf`, `.xls`, `.csv`, `.doc`, `.json`, Student QR IDs, DepEd SF1/SF2/SF4, or CSC Form 48 DTR), AttendSure saves the real file directly into your phone's **`Downloads`** folder (Android `Downloads` / iPhone **Files → On My iPhone → AttendSure → Downloads**) without forcing the Share Sheet popup. A confirmation dialog displays the exact saved filename with optional **Open File** and **Share** buttons.
 
 ---
 

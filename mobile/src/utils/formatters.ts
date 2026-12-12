@@ -156,6 +156,16 @@ export function getManilaDateString(date: Date = getServerNow()): string {
 }
 
 /**
+ * Formats a timestamp or Date as an exact Asia/Manila ISO-8601 string (YYYY-MM-DDTHH:mm:ss+08:00).
+ */
+export function formatManilaIsoTimestamp(value: number | Date = getServerNow()): string {
+  const dateObj = value instanceof Date ? value : new Date(value);
+  const safeDate = Number.isNaN(dateObj.getTime()) ? getServerNow() : dateObj;
+  const p = getManilaParts(safeDate);
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}T${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}+08:00`;
+}
+
+/**
  * Pure-math 12-hour formatter that never relies on Android/iOS device 24-hour locale settings.
  */
 const formatParts12h = (

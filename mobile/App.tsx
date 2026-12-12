@@ -11,6 +11,7 @@ import {
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { ThemeProvider, useThemeMode } from './src/context/ThemeContext';
+import MobileErrorBoundary from './src/components/common/MobileErrorBoundary';
 import AppNavigator from './src/navigation/AppNavigator';
 import SplashScreen from './src/components/SplashScreen';
 
@@ -55,9 +56,11 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <AuthProvider>
-          <AppShell />
-        </AuthProvider>
+        <MobileErrorBoundary>
+          <AuthProvider>
+            <AppShell />
+          </AuthProvider>
+        </MobileErrorBoundary>
       </ThemeProvider>
     </SafeAreaProvider>
   );

@@ -1,7 +1,7 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — System Diagrams for Capstone Manuscript
 
 **Official System Title:** `AttendSure: Geofencing System for Attendance and Loafing Monitoring`
-**Document Version:** 1.0.0  |  **Last Updated:** December 11, 2026
+**Document Version:** 1.0.0  |  **Last Updated:** December 12, 2026
 **Purpose:** Publication-ready technical diagrams (System Architecture, 3NF ERD, Use Case Diagram, Context & Level-1 DFDs, Core System Flowcharts, Sequence Diagram, Cross-OS Network Deployment, and 1080p PVC ID / DepEd Reporting Pipeline) ready for direct insertion into the Capstone Manuscript and Defense Slide Deck.
 
 > **Manuscript Usage Tip:** Every diagram below is provided in two ready-to-use formats:
@@ -504,7 +504,7 @@ flowchart TD
     DEV_FIRST{"First-Time\nDevice Binding?"}
     BIND["Bind device_id + Model to\nTeacherProfile (Logged in AuditLog)"]
     DEV_BLOCK["Block Proxy Check-In:\nContact Admin/Principal to Reset Phone"]
-    GPS["Acquire Multi-Sample GPS Fix\n(Check Mock GPS + Accuracy <= 50 m)"]
+    GPS["Acquire Multi-Sample GPS Fix\n(Check Mock GPS + Accuracy <= 250 m)"]
     ACC_OK{"GPS Accuracy\nAcceptable?"}
     GPS_WAIT["Prompt Teacher to Move Near\nOpen Sky & Re-Sample GPS"]
     DIST["Calculate Haversine Distance (d)\nvs CampusBoundary.radius_meters"]

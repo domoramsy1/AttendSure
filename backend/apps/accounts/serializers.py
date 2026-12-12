@@ -728,6 +728,7 @@ AUDIT_MODULE_LABELS: dict[str, str] = {
     "deped_reports": "DepEd Reports",
     "edfi_export": "Division Export",
     "system_cache": "System Memory",
+    "system_feedback": "Staff Feedback",
 }
 
 AUDIT_ACTION_LABELS: dict[str, str] = {

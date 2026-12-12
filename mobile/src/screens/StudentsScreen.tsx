@@ -24,7 +24,8 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
+import { CachedImage } from '../components/common/CachedImage';
+import { dbGetCachedJson, dbSetCachedJson } from '../services/offlineDb';
 import MobileExportBar from '../components/common/MobileExportBar';
 import { DepEdStudentIdCard } from '../components/common/DepEdStudentIdCard';
 import {
@@ -262,6 +263,26 @@ export const StudentsScreen: React.FC = () => {
       studentsAbortRef.current = controller;
 
       if (!silent && isMounted.current) setLoading(true);
+      const userScope = `user:${user?.id ?? 'anon'}`;
+      const isDefaultUnfiltered = !debouncedSearch.trim() && selectedSectionFilter === 'ALL';
+      if (!silent && isDefaultUnfiltered) {
+        const [cachedStu, cachedSec, baseWarm] = await Promise.all([
+          dbGetCachedJson<StudentRow[]>('students_directory', userScope).catch(() => null),
+          dbGetCachedJson<SectionOption[]>('sections_directory', userScope).catch(() => null),
+          getServerBaseUrl().catch(() => ''),
+        ]);
+        if (isMounted.current && !controller.signal.aborted) {
+          if (baseWarm) setServerBase(baseWarm);
+          if (cachedStu && Array.isArray(cachedStu.data) && cachedStu.data.length > 0) {
+            setStudents(cachedStu.data);
+            setTotalMatchingStudents(cachedStu.data.length);
+            setLoading(false);
+          }
+          if (cachedSec && Array.isArray(cachedSec.data) && cachedSec.data.length > 0) {
+            setSections(cachedSec.data);
+          }
+        }
+      }
       try {
         const studentParams: Record<string, string | number> = { page_size: 250 };
         const trimmedSearch = debouncedSearch.trim();
@@ -299,12 +320,18 @@ export const StudentsScreen: React.FC = () => {
           setStudentPage(1);
           setTotalMatchingStudents(Number.isFinite(count) ? count : list.length);
           setHasMoreStudents(!Array.isArray(raw) && Boolean(raw.next) && list.length < count);
+          if (isDefaultUnfiltered && user?.id) {
+            void dbSetCachedJson('students_directory', userScope, list);
+          }
         }
 
         if (secRes.status === 'fulfilled' && secRes.value?.data) {
           const raw = secRes.value.data;
           const list = Array.isArray(raw) ? raw : Array.isArray(raw.results) ? raw.results : [];
           setSections(list);
+          if (user?.id) {
+            void dbSetCachedJson('sections_directory', userScope, list);
+          }
         }
         hasLoadedRef.current = true;
       } catch {
@@ -316,7 +343,7 @@ export const StudentsScreen: React.FC = () => {
         }
       }
     },
-    [debouncedSearch, selectedSectionFilter]
+    [debouncedSearch, selectedSectionFilter, user?.id]
   );
 
   useEffect(() => {
@@ -737,6 +764,9 @@ export const StudentsScreen: React.FC = () => {
           style={styles.listFlex}
           data={filtered}
           keyExtractor={(item) => String(item.id)}
+          initialNumToRender={14}
+          maxToRenderPerBatch={12}
+          windowSize={7}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl
@@ -767,7 +797,13 @@ export const StudentsScreen: React.FC = () => {
                 <View style={styles.cardHeader}>
                   <View style={styles.avatarBox}>
                     {avatarUri ? (
-                      <Image source={{ uri: avatarUri }} style={styles.avatarImg} contentFit="cover" />
+                      <CachedImage
+                        uri={avatarUri}
+                        scope="private"
+                        style={styles.avatarImg}
+                        contentFit="cover"
+                        fallback={<Ionicons name="person" size={20} color={palette.primary} />}
+                      />
                     ) : (
                       <Ionicons name="person" size={20} color={palette.primary} />
                     )}

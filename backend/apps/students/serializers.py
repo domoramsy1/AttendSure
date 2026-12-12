@@ -194,17 +194,22 @@ class StudentSerializer(serializers.ModelSerializer):
         return sign_student_qr(obj.lrn, obj.qr_token)
 
     def _active_enrollment(self, obj):
+        if hasattr(obj, "_cached_active_enrollment"):
+            return obj._cached_active_enrollment
         active_sy_fallback = None
         fallback = None
         for enr in obj.enrollments.all():
             if enr.section:
                 is_active_sy = bool(enr.section.school_year and enr.section.school_year.is_active)
                 if is_active_sy and enr.status in ("ENROLLED", "TRANSFERRED_IN"):
+                    obj._cached_active_enrollment = enr
                     return enr
                 if is_active_sy and active_sy_fallback is None:
                     active_sy_fallback = enr
                 fallback = fallback or enr
-        return active_sy_fallback or fallback
+        resolved = active_sy_fallback or fallback
+        obj._cached_active_enrollment = resolved
+        return resolved
 
     def get_current_section(self, obj) -> str:
         enr = self._active_enrollment(obj)

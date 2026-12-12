@@ -11,6 +11,7 @@ import { School } from 'lucide-react';
 import { useSchool } from '../../context/SchoolContext';
 import { useTheme } from '../../context/ThemeContext';
 import { isSafeImageUrl, sanitizeText, SEAL_COLORS } from '../../theme/tokens';
+import { CachedImage } from '../common/CachedImage';
 import { BRAND_ASSETS } from './BrandAssets';
 
 export interface SchoolTenantBadgeProps {
@@ -124,14 +125,10 @@ export const SchoolTenantBadge: React.FC<SchoolTenantBadgeProps> = memo(
           }}
         >
           {activeImageSrc ? (
-            <img
+            <CachedImage
               src={activeImageSrc}
               alt={`${schoolName} Seal`}
-              width={sealImgSize}
-              height={sealImgSize}
-              decoding="async"
-              referrerPolicy="no-referrer"
-              draggable={false}
+              scope="public"
               onError={() => {
                 if (safeSchoolLogo && !sealFailed) {
                   setSealFailed(true);
@@ -145,6 +142,7 @@ export const SchoolTenantBadge: React.FC<SchoolTenantBadgeProps> = memo(
                 objectFit: 'contain',
                 display: 'block',
               }}
+              fallback={<School size={sealImgSize - 4} color={brand.primary} />}
             />
           ) : (
             <School size={compact ? 13 : 15} color={SEAL_COLORS.navy} aria-hidden="true" />

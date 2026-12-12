@@ -766,7 +766,7 @@ class SystemWideBugfixRegressionTests(APITestCase):
         cutting_inc = LoafingIncident.objects.create(
             enrollment=self.enrollment_a,
             class_period=period2,
-            incident_type="STUDENT_CUTTING",
+            incident_type="STUDENT_CUTTING_CLASS",
             status="OPEN",
             remarks="Missing Period 2",
         )

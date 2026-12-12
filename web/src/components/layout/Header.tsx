@@ -47,6 +47,11 @@ import {
   requestBrowserAlertPermission,
   type AlarmKind,
 } from '../../utils/scheduleAlarms';
+import {
+  playSoundFeedback,
+  unlockSoundEffectsAudio,
+  useSoundEffectsSetting,
+} from '../../utils/soundFeedback';
 import type { NavItemKey } from './Sidebar';
 import type { UserSession } from '../../types/section';
 import type { NotificationItem } from '../../types/notifications';
@@ -66,6 +71,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Info,
+  MessageSquarePlus,
   Clock,
   User,
   Settings,
@@ -82,6 +88,8 @@ export type TabBadgeCounts = Partial<Record<NavItemKey, number>>;
 export interface HeaderProps {
   title: string;
   isSystemOnline: boolean;
+  isMobileViewport?: boolean;
+  isSidebarCollapsed?: boolean;
   session: UserSession | null;
   userPhoto?: string | null;
   schoolName?: string;
@@ -101,6 +109,8 @@ export interface HeaderProps {
   onOpenProfile: () => void;
   onOpenManual?: () => void;
   onStartTour?: () => void;
+  onOpenAbout?: () => void;
+  onOpenFeedback?: () => void;
 }
 
 interface CurrentUserAccountData {
@@ -128,6 +138,8 @@ const sanitizePlainText = (raw: unknown, maxLen = 100): string =>
 export const Header: React.FC<HeaderProps> = ({
   title,
   isSystemOnline,
+  isMobileViewport = false,
+  isSidebarCollapsed = false,
   session,
   userPhoto,
   schoolName,
@@ -146,8 +158,11 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenProfile,
   onOpenManual,
   onStartTour,
+  onOpenAbout,
+  onOpenFeedback,
 }) => {
   const { mode, setThemeMode, tokens, brand, fonts, ui } = useTheme();
+  const { soundEffectsEnabled, setSoundEffects } = useSoundEffectsSetting();
   const { showAlert } = useAlert();
   const { school } = useSchool();
   const [exportingPassFmt, setExportingPassFmt] = useState<string | null>(null);
@@ -344,6 +359,7 @@ export const Header: React.FC<HeaderProps> = ({
   const displaySchoolId = sanitizePlainText(schoolId, 30);
   const displayUserName =
     sanitizePlainText(session?.teacher_name || session?.username, 100) || 'Teacher';
+  const showHeaderUserDetails = !isMobileViewport && isSidebarCollapsed;
 
   const badgeIdValue = useMemo(() => {
     const empId = sanitizePlainText(accountMeta?.employee_id, 40);
@@ -371,24 +387,29 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <>
       <header
-        className="no-print"
+        className={isMobileViewport ? 'no-print as-header as-header--mobile' : 'no-print as-header'}
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 12,
-          padding: '10px 20px',
+          gap: isMobileViewport ? 8 : 12,
+          padding: isMobileViewport
+            ? 'calc(8px + env(safe-area-inset-top, 0px)) 12px 8px 12px'
+            : '10px 20px',
           backgroundColor: tokens.bgSurface,
           borderBottom: `1px solid ${tokens.borderSubtle}`,
           flexShrink: 0,
-          flexWrap: 'wrap',
+          flexWrap: isMobileViewport ? 'nowrap' : 'wrap',
+          position: isMobileViewport ? 'sticky' : 'relative',
+          top: 0,
+          zIndex: 40,
         }}
       >
-        <div style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
           <h1
             style={{
               margin: 0,
-              fontSize: '1.05rem',
+              fontSize: isMobileViewport ? '0.96rem' : '1.05rem',
               fontWeight: 800,
               color: tokens.textPrimary,
               whiteSpace: 'nowrap',
@@ -406,28 +427,39 @@ export const Header: React.FC<HeaderProps> = ({
               display: 'flex',
               alignItems: 'center',
               gap: 6,
-              flexWrap: 'wrap',
+              flexWrap: isMobileViewport ? 'nowrap' : 'wrap',
+              overflow: 'hidden',
             }}
           >
-            <span>{displaySchoolName}</span>
-            <span>&bull;</span>
-            <span>School ID: {displaySchoolId || '—'}</span>
+            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {displaySchoolName}
+            </span>
+            {!isMobileViewport && (
+              <>
+                <span>&bull;</span>
+                <span>School ID: {displaySchoolId || '—'}</span>
+              </>
+            )}
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <SyncStatusBadge isSystemOnline={isSystemOnline} />
-
+        <div style={{ display: 'flex', alignItems: 'center', gap: isMobileViewport ? 6 : 8, flexWrap: isMobileViewport ? 'nowrap' : 'wrap', flexShrink: 0 }}>
+          {!isMobileViewport && <SyncStatusBadge isSystemOnline={isSystemOnline} />}
 
           <button
             type="button"
             onClick={() => setIsPassModalOpen(true)}
+            title="My ID Pass"
+            aria-label="My ID Pass"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
+              justifyContent: 'center',
               gap: 6,
-              padding: '5px 11px',
-              borderRadius: 8,
+              padding: isMobileViewport ? '0' : '5px 11px',
+              width: isMobileViewport ? 40 : undefined,
+              height: isMobileViewport ? 40 : undefined,
+              borderRadius: isMobileViewport ? 10 : 8,
               border: `1px solid ${tokens.borderStrong}`,
               backgroundColor: tokens.bgSurfaceSubtle,
               color: brand.primary,
@@ -436,11 +468,11 @@ export const Header: React.FC<HeaderProps> = ({
               cursor: 'pointer',
             }}
           >
-            <QrCode size={14} />
-            <span>My ID Pass</span>
+            <QrCode size={isMobileViewport ? 17 : 14} />
+            {!isMobileViewport && <span>My ID Pass</span>}
           </button>
 
-          {onOpenManual && (
+          {onOpenManual && !isMobileViewport && (
             <button
               type="button"
               data-tour="help-manual"
@@ -513,6 +545,42 @@ export const Header: React.FC<HeaderProps> = ({
                   gap: 10,
                 }}
               >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 900, color: tokens.textPrimary }}>
+                      Sound Effects
+                    </div>
+                    <div style={{ fontSize: '0.68rem', color: tokens.textSecondary }}>
+                      Offline chimes for QR scans, alerts &amp; sync
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={soundEffectsEnabled}
+                    onClick={() => {
+                      unlockSoundEffectsAudio();
+                      const next = !soundEffectsEnabled;
+                      setSoundEffects(next);
+                      if (next) playSoundFeedback('qr_success', { force: true });
+                    }}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: 999,
+                      border: `1px solid ${soundEffectsEnabled ? brand.success : tokens.borderStrong}`,
+                      backgroundColor: soundEffectsEnabled ? tokens.successLight : tokens.bgSurfaceSubtle,
+                      color: soundEffectsEnabled ? brand.success : tokens.textSecondary,
+                      fontSize: '0.68rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {soundEffectsEnabled ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                <div style={{ height: 1, backgroundColor: tokens.borderSubtle }} />
+
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <div>
                     <div style={{ fontSize: '0.8rem', fontWeight: 900, color: tokens.textPrimary }}>
@@ -777,6 +845,10 @@ export const Header: React.FC<HeaderProps> = ({
           <div ref={userMenuRef} style={{ position: 'relative' }}>
             <button
               type="button"
+              title={`${displayUserName} • ${roleUpper}`}
+              aria-label={`Account menu for ${displayUserName} (${roleUpper})`}
+              aria-expanded={isUserMenuOpen}
+              aria-haspopup="menu"
               onClick={() => {
                 setIsNotifMenuOpen(false);
                 setIsAlarmMenuOpen(false);
@@ -785,24 +857,65 @@ export const Header: React.FC<HeaderProps> = ({
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 8,
-                padding: '3px 10px 3px 4px',
+                justifyContent: 'center',
+                gap: showHeaderUserDetails ? 8 : 0,
+                height: 38,
+                minWidth: 38,
+                padding: showHeaderUserDetails ? '3px 10px 3px 4px' : '3px',
                 borderRadius: 999,
-                border: `1px solid ${tokens.borderSubtle}`,
-                backgroundColor: tokens.bgSurfaceSubtle,
+                border: `1px solid ${
+                  isUserMenuOpen
+                    ? brand.primary
+                    : showHeaderUserDetails
+                      ? tokens.borderSubtle
+                      : tokens.borderStrong
+                }`,
+                backgroundColor: isUserMenuOpen ? tokens.primaryLight : tokens.bgSurfaceSubtle,
                 cursor: 'pointer',
+                boxSizing: 'border-box',
+                transition: 'padding 0.2s ease, gap 0.2s ease, border-color 0.15s ease, background-color 0.15s ease',
               }}
             >
               <ProfileAvatar photoUrl={userPhoto} name={displayUserName} size={30} iconSize={15} />
-              <div style={{ textAlign: 'left', lineHeight: 1.2 }}>
-                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: tokens.textPrimary }}>
+              <div
+                aria-hidden={!showHeaderUserDetails}
+                style={{
+                  textAlign: 'left',
+                  lineHeight: 1.2,
+                  maxWidth: showHeaderUserDetails ? 180 : 0,
+                  opacity: showHeaderUserDetails ? 1 : 0,
+                  visibility: showHeaderUserDetails ? 'visible' : 'hidden',
+                  overflow: 'hidden',
+                  whiteSpace: 'nowrap',
+                  transition: 'max-width 0.2s ease, opacity 0.16s ease',
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: '0.78rem',
+                    fontWeight: 800,
+                    color: tokens.textPrimary,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
                   {displayUserName}
                 </div>
-                <div style={{ fontSize: '0.64rem', fontWeight: 700, color: tokens.textMuted }}>
+                <div
+                  style={{
+                    fontSize: '0.64rem',
+                    fontWeight: 700,
+                    color: tokens.textMuted,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
                   {roleUpper}
                 </div>
               </div>
-              <ChevronDown size={13} color={tokens.textMuted} />
+              {showHeaderUserDetails && (
+                <ChevronDown size={13} color={tokens.textMuted} style={{ flexShrink: 0 }} />
+              )}
             </button>
 
             {isUserMenuOpen && (
@@ -823,6 +936,28 @@ export const Header: React.FC<HeaderProps> = ({
                   gap: 2,
                 }}
               >
+                {!showHeaderUserDetails && (
+                  <>
+                    <div style={{ padding: '6px 10px 4px', textAlign: 'left' }}>
+                      <div
+                        style={{
+                          fontSize: '0.80rem',
+                          fontWeight: 800,
+                          color: tokens.textPrimary,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {displayUserName}
+                      </div>
+                      <div style={{ fontSize: '0.66rem', fontWeight: 700, color: tokens.textMuted }}>
+                        {roleUpper}
+                      </div>
+                    </div>
+                    <div style={{ height: 1, backgroundColor: tokens.borderSubtle, margin: '2px 0 4px' }} />
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -875,6 +1010,44 @@ export const Header: React.FC<HeaderProps> = ({
                   >
                     <Play size={14} color={brand.success} />
                     <span>Replay Animated Guide</span>
+                  </button>
+                )}
+
+                {onOpenAbout && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUserMenuOpen(false);
+                      onOpenAbout();
+                    }}
+                    style={{
+                      ...ui.btnSecondary,
+                      border: 'none',
+                      justifyContent: 'flex-start',
+                      backgroundColor: 'transparent',
+                    }}
+                  >
+                    <Info size={14} color={brand.primary} />
+                    <span>About AttendSure</span>
+                  </button>
+                )}
+
+                {onOpenFeedback && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUserMenuOpen(false);
+                      onOpenFeedback();
+                    }}
+                    style={{
+                      ...ui.btnSecondary,
+                      border: 'none',
+                      justifyContent: 'flex-start',
+                      backgroundColor: 'transparent',
+                    }}
+                  >
+                    <MessageSquarePlus size={14} color={brand.primary} />
+                    <span>Send Feedback</span>
                   </button>
                 )}
 

@@ -1,0 +1,7 @@
+{
+  "name": "attendsure-downloads",
+  "version": "1.2.0",
+  "description": "AttendSure native direct-to-Downloads saver for Android MediaStore and iOS Files",
+  "main": "index.ts",
+  "private": true
+}

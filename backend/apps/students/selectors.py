@@ -4,13 +4,15 @@
 from django.db.models import Count, Prefetch, Q
 
 from apps.accounts.selectors import (
+    get_scoped_section_ids_for_user,
+    get_scoped_student_ids_for_user,
     get_teacher_section_ids,
     get_teacher_student_ids,
     resolve_teacher_for_user,
 )
 from apps.school.selectors import format_section_label
 from common.media import build_media_url
-from common.permissions import is_school_leader
+from common.permissions import is_admin_or_principal, is_department_head, is_school_leader
 from common.qr_signer import sign_student_qr
 from .models import ACTIVE_ENROLLMENT_STATUSES, Enrollment, Student
 
@@ -69,25 +71,24 @@ def get_students_for_user(
         enrollment_q &= Q(enrollments__section__school_year_id=school_year_id)
     if enrollment_q:
         qs = qs.filter(enrollment_q)
-    if not is_school_leader(user):
-        teacher = resolve_teacher_for_user(user)
-        if not teacher or not teacher.can_handle_classes:
-            return qs.none()
-        allowed_ids = get_teacher_student_ids(teacher)
-        if include_advised_all_statuses:
-            from apps.school.models import SchoolYear, Section
+    if not is_admin_or_principal(user):
+        allowed_ids = get_scoped_student_ids_for_user(user) or set()
+        if include_advised_all_statuses and not is_department_head(user):
+            teacher = resolve_teacher_for_user(user)
+            if teacher and teacher.can_handle_classes:
+                from apps.school.models import SchoolYear, Section
 
-            advised_qs = Section.objects.filter(adviser=teacher, is_active=True)
-            active_sy = SchoolYear.objects.filter(is_active=True).only("id").first()
-            if active_sy:
-                advised_qs = advised_qs.filter(school_year_id=active_sy.id)
-            advised_sec_ids = set(advised_qs.values_list("id", flat=True))
-            if advised_sec_ids:
-                allowed_ids = allowed_ids | set(
-                    Enrollment.objects.filter(section_id__in=advised_sec_ids).values_list(
-                        "student_id", flat=True
+                advised_qs = Section.objects.filter(adviser=teacher, is_active=True)
+                active_sy = SchoolYear.objects.filter(is_active=True).only("id").first()
+                if active_sy:
+                    advised_qs = advised_qs.filter(school_year_id=active_sy.id)
+                advised_sec_ids = set(advised_qs.values_list("id", flat=True))
+                if advised_sec_ids:
+                    allowed_ids = allowed_ids | set(
+                        Enrollment.objects.filter(section_id__in=advised_sec_ids).values_list(
+                            "student_id", flat=True
+                        )
                     )
-                )
         qs = qs.filter(id__in=allowed_ids)
     return qs.distinct()
 
@@ -101,12 +102,9 @@ def get_enrollments_for_user(*, user, section_id: int | None = None):
     ).order_by("-id")
     if section_id:
         qs = qs.filter(section_id=section_id)
-    if not is_school_leader(user):
-        teacher = resolve_teacher_for_user(user)
-        if teacher and teacher.can_handle_classes:
-            qs = qs.filter(section_id__in=get_teacher_section_ids(teacher))
-        else:
-            qs = qs.none()
+    scoped_sec_ids = get_scoped_section_ids_for_user(user)
+    if scoped_sec_ids is not None:
+        qs = qs.filter(section_id__in=scoped_sec_ids)
     return qs
 
 
@@ -118,12 +116,10 @@ def get_signed_qr_cards(*, user=None, section_id: int | None = None, request=Non
         student__is_active=True,
         section__is_active=True,
     ).select_related("student", "section", "section__grade_level")
-    if user and not is_school_leader(user):
-        teacher = resolve_teacher_for_user(user)
-        if teacher and teacher.can_handle_classes:
-            enr_qs = enr_qs.filter(section_id__in=get_teacher_section_ids(teacher))
-        else:
-            enr_qs = enr_qs.none()
+    if user is not None:
+        scoped_sec_ids = get_scoped_section_ids_for_user(user)
+        if scoped_sec_ids is not None:
+            enr_qs = enr_qs.filter(section_id__in=scoped_sec_ids)
     if section_id:
         enr_qs = enr_qs.filter(section_id=section_id)
     else:

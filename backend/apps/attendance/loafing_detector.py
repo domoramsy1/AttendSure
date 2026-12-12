@@ -7,11 +7,15 @@ from django.db import connection, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from apps.accounts.selectors import get_teacher_section_ids, resolve_teacher_for_user
+from apps.accounts.selectors import (
+    get_scoped_section_ids_for_user,
+    resolve_teacher_for_user,
+)
 from apps.campus.models import LoafingIncident
 from apps.school.models import ClassPeriod, SchoolHoliday, SchoolSettings, period_runs_on_weekday
 from apps.students.models import ACTIVE_ENROLLMENT_STATUSES, Enrollment
 from common.cache_utils import bump_cache_version
+from common.exceptions import AppError
 from common.permissions import is_school_leader
 from common.time_utils import local_day_bounds
 from .models import ClassAttendance, DailyAttendance, ExitPass
@@ -51,9 +55,14 @@ def detect_daily_student_cutting(
             cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [4041, audit_date.toordinal()])
 
     allowed_section_ids: set[int] | None = None
-    if user is not None and not is_school_leader(user):
-        teacher = resolve_teacher_for_user(user)
-        allowed_section_ids = get_teacher_section_ids(teacher) if teacher else set()
+    if user is not None:
+        allowed_section_ids = get_scoped_section_ids_for_user(user)
+        if section_id is not None and allowed_section_ids is not None and section_id not in allowed_section_ids:
+            raise AppError(
+                "FORBIDDEN",
+                "You can only run cutting-class audits for your own assigned classes.",
+                403,
+            )
 
     # 1. Fetch active enrollments scoped by section / teacher permissions
     enr_qs = Enrollment.objects.filter(
@@ -187,7 +196,10 @@ def detect_daily_student_cutting(
 
                     # Only flag periods after the 15-minute student arrival grace window has elapsed
                     # (never upcoming classes or learners still arriving within grace).
-                    is_subsequent = first_seen_time is None or period.start_time > first_seen_time
+                    is_subsequent = bool(
+                        first_seen_time is None
+                        or (period.start_time is not None and period.start_time > first_seen_time)
+                    )
                     period_elapsed = (
                         force_all_periods
                         or is_past_date
@@ -236,55 +248,68 @@ def detect_daily_student_cutting(
                 created_cutting = len(new_incidents)
 
     # 6. Detect EXPIRED_EXIT_PASS incidents (overdue, approved, unreturned, uncancelled passes)
-    overdue_qs = ExitPass.objects.filter(
-        is_approved=True,
-        is_cancelled=False,
-        returned_at__isnull=True,
-        valid_until__lt=now,
-    ).filter(
-        ~Exists(
-            LoafingIncident.objects.filter(
-                incident_type="EXPIRED_EXIT_PASS",
-                exit_pass_id=OuterRef("pk"),
+    # Guard future target_date evaluations, and for past dates scope strictly to passes expiring on audit_date.
+    if not is_future_date:
+        day_start, day_end = local_day_bounds(audit_date)
+        overdue_qs = ExitPass.objects.filter(
+            is_approved=True,
+            is_cancelled=False,
+            returned_at__isnull=True,
+            valid_until__lt=now,
+        ).filter(
+            ~Exists(
+                LoafingIncident.objects.filter(
+                    incident_type="EXPIRED_EXIT_PASS",
+                    exit_pass_id=OuterRef("pk"),
+                )
             )
-        )
-    ).select_related("enrollment", "teacher")
-    if section_id:
-        overdue_qs = overdue_qs.filter(
-            Q(enrollment__section_id=section_id) | Q(pass_scope="TEACHER")
-        )
-    if allowed_section_ids is not None:
-        teacher = resolve_teacher_for_user(user)
-        overdue_qs = overdue_qs.filter(
-            Q(enrollment__section_id__in=allowed_section_ids)
-            | (Q(teacher=teacher) if teacher else Q(pk__isnull=True))
-        )
+        ).select_related("enrollment", "teacher")
+        if is_past_date:
+            overdue_qs = overdue_qs.filter(
+                valid_until__gte=day_start,
+                valid_until__lt=day_end,
+            )
+        if section_id:
+            overdue_qs = overdue_qs.filter(
+                pass_scope="STUDENT",
+                enrollment__section_id=section_id,
+            )
+        if allowed_section_ids is not None:
+            teacher = resolve_teacher_for_user(user)
+            overdue_qs = overdue_qs.filter(
+                Q(enrollment__section_id__in=allowed_section_ids)
+                | (
+                    Q(teacher=teacher)
+                    if (teacher and not section_id)
+                    else Q(pk__isnull=True)
+                )
+            )
 
-    overdue_passes = list(overdue_qs[:200])
-    if overdue_passes:
-        overdue_ids = [ep.id for ep in overdue_passes]
-        existing_pass_incidents = set(
-            LoafingIncident.objects.filter(
-                incident_type="EXPIRED_EXIT_PASS",
-                exit_pass_id__in=overdue_ids,
-            ).values_list("exit_pass_id", flat=True)
-        )
-        expired_incidents = [
-            LoafingIncident(
-                incident_type="EXPIRED_EXIT_PASS",
-                status="OPEN",
-                teacher=ep.teacher,
-                enrollment=ep.enrollment,
-                exit_pass=ep,
-                detected_at=now,
-                remarks=f"Exit pass #{ep.pass_number} expired without a recorded return.",
+        overdue_passes = list(overdue_qs[:200])
+        if overdue_passes:
+            overdue_ids = [ep.id for ep in overdue_passes]
+            existing_pass_incidents = set(
+                LoafingIncident.objects.filter(
+                    incident_type="EXPIRED_EXIT_PASS",
+                    exit_pass_id__in=overdue_ids,
+                ).values_list("exit_pass_id", flat=True)
             )
-            for ep in overdue_passes
-            if ep.id not in existing_pass_incidents
-        ]
-        if expired_incidents:
-            LoafingIncident.objects.bulk_create(expired_incidents)
-            created_expired = len(expired_incidents)
+            expired_incidents = [
+                LoafingIncident(
+                    incident_type="EXPIRED_EXIT_PASS",
+                    status="OPEN",
+                    teacher=ep.teacher,
+                    enrollment=ep.enrollment,
+                    exit_pass=ep,
+                    detected_at=ep.valid_until if is_past_date else now,
+                    remarks=f"Exit pass #{ep.pass_number} expired without a recorded return.",
+                )
+                for ep in overdue_passes
+                if ep.id not in existing_pass_incidents
+            ]
+            if expired_incidents:
+                LoafingIncident.objects.bulk_create(expired_incidents)
+                created_expired = len(expired_incidents)
 
     if created_cutting > 0 or created_expired > 0:
         bump_cache_version("campus", "attendance")

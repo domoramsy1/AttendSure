@@ -1,7 +1,7 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Teammate Local Replica & Remote HTTPS Setup Guide
 
 **Document Version:** 1.0.0  
-**Last Updated:** December 11, 2026  
+**Last Updated:** December 12, 2026  
 **Target Remote Endpoint:** `https://attendsure.app` (Cloudflare Tunnel `cloudflared` + Native Nginx + Django + React + Expo Mobile)  
 **Primary Host OS:** Windows 10/11 (with full macOS & Linux teammate notes)  
 **Deployment Mode:** 100% Native Non-Docker (`Nginx` + `Django` + `PostgreSQL 16` + `React 19` + `Expo SDK 58`)
@@ -176,7 +176,7 @@ python manage.py check
 python manage.py test apps.accounts apps.attendance apps.campus apps.school apps.reports apps.students
 ```
 
-*(Expected: `System check identified no issues (0 silenced)` and `Ran 224 tests ... OK`.)*
+*(Expected: `System check identified no issues (0 silenced)` and `Ran 239 tests ... OK`.)*
 
 ---
 
@@ -354,23 +354,29 @@ This setup exposes your Windows 10/11 host PC behind ISP CGNAT over encrypted HT
 
 ### 8.3 Build Production Desktop & Mobile Apps Pointing to `https://attendsure.app/api/v1`
 
-- **Electron Desktop App (Windows / macOS / Linux):**
+- **Electron Desktop App (`v1.0.0` — Windows / macOS / Linux):**
   ```powershell
   cd D:\AttendSure\web
-  npm run desktop:build:win     # Outputs AttendSure-Setup-1.0.0.exe & Portable into web/release/
+  npm run desktop:build:win     # Outputs AttendSure-Setup-v1.0.0.exe & AttendSure-Portable-v1.0.0-x64.exe into web/release/
   # macOS: npm run desktop:build:mac
   # Linux: npm run desktop:build:linux
   ```
-- **Mobile App (Android APK / iOS Build via EAS):**
-  `mobile/eas.json` already pins `"EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1"` for both `preview` and `production` profiles (and `mobile/src/services/configService.ts` defaults to `https://attendsure.app` while keeping the in-app **Server Settings** toggle for local testing).
+- **Mobile App (`v1.0.0` — Android APK / iOS 16.4+ Build via EAS):**
+  `mobile/eas.json` pins `"EXPO_PUBLIC_API_BASE_URL": "https://attendsure.app/api/v1"` and `"EXPO_PUBLIC_ALLOW_CLEARTEXT_LAN": "false"` across all production/preview profiles. Public Server Connection switchers have been removed from Login and Settings screens; local LAN discovery remains active automatically in `__DEV__` (`npx expo start`) builds only. Direct-to-Downloads binary exports (`mobile/modules/attendsure-downloads/`) are autolinked natively for Android `MediaStore.Downloads` (API 29–35+) and iOS 16.4+ Files, alongside `expo-sqlite` WAL offline queues and `@react-native-community/netinfo` offline-safe 30-day persistent sessions.
   ```powershell
   cd D:\AttendSure\mobile
   npm ci
   npx eas login
-  npx eas build --platform android --profile production
+  npx eas build --platform android --profile preview
+  # Or production profile:
+  # npx eas build --platform android --profile production
   # iOS (requires Apple Developer account):
   # npx eas build --platform ios --profile production
   ```
+- **Web PWA ("Add to Home Screen") on Mobile Browsers (`https://attendsure.app/`):**
+  - **Android Chrome:** Open `https://attendsure.app/` → tap the browser menu (**⋮**) → **Add to Home screen / Install app**.
+  - **iOS Safari:** Open `https://attendsure.app/` → tap **Share** → **Add to Home Screen**.
+  - *Note:* Classroom Student QR Scanning works directly in the mobile web browser over HTTPS; Teacher on-device face/lock + campus GPS check-in requires the installed **AttendSure Mobile App**.
 
 ---
 

@@ -760,7 +760,7 @@ class MyAttendanceHistoryView(APIView):
                     f"Range: {payload['filters']['date_range_label']} | Status: {payload['filters']['status']}",
                     f"First Recorded: {s['first_recorded_display']} | Days Logged: {s['total_days_logged']} | "
                     f"Present: {s['present_count']} | Late: {s['late_count']} | Early Out: {s.get('early_out_count', 0)} | "
-                    f"On Leave: {s.get('leave_count', 0)} | Absent: {s['absent_count']} | Rate: {s['attendance_rate']}%",
+                    f"On Leave: {s.get('on_leave_count', 0)} | Absent: {s['absent_count']} | Rate: {s['attendance_rate']}%",
                 ]
                 if export_fmt == "csv":
                     return {
@@ -802,7 +802,7 @@ class MyAttendanceHistoryView(APIView):
                             ("Present", s["present_count"]),
                             ("Late", s["late_count"]),
                             ("Early Out", s.get("early_out_count", 0)),
-                            ("On Leave", s.get("leave_count", 0)),
+                            ("On Leave", s.get("on_leave_count", 0)),
                             ("Absent", s["absent_count"]),
                             ("Rate", f"{s['attendance_rate']}%"),
                         ],

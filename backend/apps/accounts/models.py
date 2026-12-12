@@ -271,3 +271,93 @@ class UserNotificationReadState(models.Model):
     def __str__(self) -> str:
         return f"{self.user_id}:{self.category}"
 
+
+class SystemFeedback(models.Model):
+    """Internal school staff feedback, bug reports, and feature suggestions."""
+
+    CATEGORY_CHOICES = [
+        ("BUG", "Bug or Error"),
+        ("SUGGESTION", "Feature Suggestion"),
+        ("PERFORMANCE", "Speed or Battery"),
+        ("OTHER", "General Feedback"),
+    ]
+    PLATFORM_CHOICES = [
+        ("WEB", "Web Portal"),
+        ("DESKTOP", "Desktop App"),
+        ("MOBILE_ANDROID", "Android App"),
+        ("MOBILE_IOS", "iOS App"),
+        ("OTHER", "Other"),
+    ]
+    STATUS_CHOICES = [
+        ("NEW", "New"),
+        ("REVIEWING", "Reviewing"),
+        ("RESOLVED", "Resolved"),
+        ("CLOSED", "Closed"),
+    ]
+
+    id = models.BigAutoField(primary_key=True)
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="feedback_entries",
+    )
+    category = models.CharField(
+        max_length=24,
+        choices=CATEGORY_CHOICES,
+        default="SUGGESTION",
+        db_index=True,
+    )
+    subject = models.CharField(max_length=160)
+    message = models.TextField(max_length=2500)
+    rating = models.PositiveSmallIntegerField(null=True, blank=True)
+    platform = models.CharField(
+        max_length=24,
+        choices=PLATFORM_CHOICES,
+        default="WEB",
+    )
+    app_version = models.CharField(max_length=32, blank=True, default="")
+    screen_name = models.CharField(max_length=80, blank=True, default="")
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default="NEW",
+        db_index=True,
+    )
+    admin_reply = models.TextField(blank=True, default="")
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_feedback_entries",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "system_feedback"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "-created_at"], name="idx_feedback_status_created"),
+            models.Index(fields=["submitted_by", "-created_at"], name="idx_feedback_user_created"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(rating__isnull=True) | (models.Q(rating__gte=1) & models.Q(rating__lte=5)),
+                name="chk_feedback_rating_range",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(category__in=["BUG", "SUGGESTION", "PERFORMANCE", "OTHER"]),
+                name="chk_feedback_category_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=["NEW", "REVIEWING", "RESOLVED", "CLOSED"]),
+                name="chk_feedback_status_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"[{self.category}] {self.subject[:40]}"
+
+

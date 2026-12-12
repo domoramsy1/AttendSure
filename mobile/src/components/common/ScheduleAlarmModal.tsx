@@ -97,7 +97,7 @@ const createStyles = (palette: ThemePalette, fonts: ReturnType<typeof useThemeMo
   StyleSheet.create({
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(15, 23, 42, 0.72)',
+      backgroundColor: palette.modalBackdrop,
       justifyContent: 'center',
       alignItems: 'center',
       padding: 20,

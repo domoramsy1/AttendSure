@@ -176,3 +176,154 @@ textarea:focus-visible {
   background: var(--border-strong, #B8C9DF);
   border-radius: 4px;
 }
+
+/* ============================================================================
+ * RESPONSIVE MOBILE APP-STYLE UI & PWA ADAPTATIONS (< 1024px & < 768px)
+ * Preserves full Desktop layout at >= 1024px; zero horizontal page overflow.
+ * ============================================================================ */
+
+html,
+body,
+#root {
+  max-width: 100vw;
+  overscroll-behavior-y: contain;
+}
+
+/* Smooth touch horizontal scrolling for wide matrices, SF1/SF2/SF4, and DTR tables */
+.as-scroll-x,
+main [style*="overflow-x: auto"],
+main [style*="overflowX"] {
+  -webkit-overflow-scrolling: touch;
+}
+
+.as-mobile-only-banner {
+  display: none;
+}
+
+.as-matrix-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background-color: var(--bg-surface, #ffffff);
+  box-shadow: 2px 0 6px -2px rgba(15, 23, 42, 0.08);
+}
+
+thead .as-matrix-sticky-col {
+  z-index: 3;
+  background-color: var(--bg-surface-subtle, #F4F7FB);
+}
+
+@media (max-width: 1023px) {
+  .as-portal-main {
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Collapse rigid multi-column grids cleanly on tablet/phone screens */
+  .as-portal-main table {
+    max-width: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .as-mobile-only-banner {
+    display: flex !important;
+  }
+
+  /* Prevent iOS Safari & Android Chrome auto-zoom on form controls */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* Thumb-friendly tap targets (>= 44px) on mobile web controls */
+  .as-portal-main button:not(.leaflet-control-zoom-in):not(.leaflet-control-zoom-out):not([data-compact="true"]),
+  .as-modal-card button:not([data-compact="true"]) {
+    min-height: 44px;
+  }
+
+  /* Turn desktop centered modals into thumb-friendly mobile bottom sheets */
+  .as-modal-backdrop {
+    align-items: flex-end !important;
+    padding: 0 !important;
+  }
+
+  .as-modal-card {
+    max-width: 100% !important;
+    width: 100% !important;
+    max-height: 92dvh !important;
+    border-bottom-left-radius: 0 !important;
+    border-bottom-right-radius: 0 !important;
+    border-top-left-radius: 20px !important;
+    border-top-right-radius: 20px !important;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Ensure wide data tables never blow out the page width — always cleanly scrollable or stacked */
+  .as-portal-main > div,
+  .as-portal-main section {
+    max-width: 100%;
+  }
+
+  .as-portal-main table {
+    font-size: 0.82rem;
+  }
+
+  /* Responsive stacked-card tables on phones for tables opting into .as-mobile-cards */
+  .as-mobile-cards {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+
+  .as-mobile-cards thead {
+    display: none;
+  }
+
+  .as-mobile-cards tbody,
+  .as-mobile-cards tr,
+  .as-mobile-cards td {
+    display: block;
+    width: 100%;
+  }
+
+  .as-mobile-cards tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .as-mobile-cards tr {
+    border: 1px solid var(--border-subtle, #D6E1F0);
+    border-radius: 12px;
+    padding: 10px 12px;
+    background-color: var(--bg-surface, #ffffff);
+  }
+
+  .as-mobile-cards td {
+    border: none !important;
+    padding: 5px 0 !important;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: right !important;
+    flex-wrap: wrap;
+  }
+
+  .as-mobile-cards td::before {
+    content: attr(data-label);
+    font-weight: 700;
+    font-size: 0.72rem;
+    color: var(--text-muted, #64748b);
+    text-transform: uppercase;
+    text-align: left;
+    flex-shrink: 0;
+  }
+
+  .as-mobile-cards td[data-label=""]::before,
+  .as-mobile-cards td:not([data-label])::before {
+    display: none;
+  }
+}

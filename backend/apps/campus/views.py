@@ -18,6 +18,7 @@ from common.permissions import (
     IsAdminOrPrincipalOrReadOnly,
     IsSchoolLeader,
     IsTeacherOrLeader,
+    is_admin_or_principal,
     is_school_leader,
 )
 from .selectors import (
@@ -33,6 +34,7 @@ from .serializers import (
     CampusBoundaryInputSerializer,
     ManualTimeLogInputSerializer,
     ManualTimeLogReviewSerializer,
+    OfflinePingBatchSerializer,
     TeacherGpsPingSerializer,
 )
 from .services import (
@@ -43,6 +45,7 @@ from .services import (
     reject_manual_time_log,
     resolve_loafing_incident,
     submit_manual_time_log,
+    sync_offline_teacher_pings,
     update_campus_boundary,
 )
 
@@ -94,6 +97,28 @@ class TeacherGpsPingView(APIView):
         return Response(result, status=status.HTTP_201_CREATED)
 
 
+class OfflinePingSyncView(APIView):
+    """Chronological batch sync for queued offline campus GPS & phone telemetry pings."""
+
+    permission_classes = [permissions.IsAuthenticated, IsTeacherOrLeader]
+    throttle_classes = [GpsPingThrottle]
+
+    def post(self, request):
+        serializer = OfflinePingBatchSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        result = sync_offline_teacher_pings(
+            user=request.user,
+            pings_data=serializer.validated_data["pings"],
+            header_device_id=(
+                request.headers.get("X-Device-UUID")
+                or request.headers.get("X-Device-ID")
+                or ""
+            ),
+            request=request,
+        )
+        return Response(result, status=status.HTTP_200_OK)
+
+
 class TeacherCheckInChallengeView(APIView):
     """Issues a short-lived single-use challenge nonce for asymmetric Teacher Time In / Out signing."""
 
@@ -143,6 +168,7 @@ class TeacherCheckInView(APIView):
         )
         return Response(result, status=status.HTTP_201_CREATED)
 
+
 class BoundaryAuditView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsTeacherOrLeader]
 
@@ -164,8 +190,8 @@ class LoafingIncidentViewSet(viewsets.ReadOnlyModelViewSet):
         )
 
     def list(self, request, *args, **kwargs):
-        leader = is_school_leader(request.user)
-        scope_key = "leader" if leader else f"u{getattr(request.user, 'id', 0)}"
+        exec_leader = is_admin_or_principal(request.user)
+        scope_key = "leader" if exec_leader else f"u{getattr(request.user, 'id', 0)}"
         incident_type = str(request.query_params.get("incident_type") or "").strip().upper()
         status_filter = str(request.query_params.get("status") or "").strip().upper()
         date_str = str(request.query_params.get("date") or "").strip()

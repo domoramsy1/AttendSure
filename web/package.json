@@ -3,7 +3,12 @@
   "private": true,
   "version": "1.0.0",
   "description": "AttendSure: Geofencing System for Attendance and Loafing Monitoring",
-  "author": "AttendSure",
+  "homepage": "https://attendsure.app",
+  "author": {
+    "name": "AttendSure",
+    "email": "admin@attendsure.app",
+    "url": "https://attendsure.app"
+  },
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -57,7 +62,7 @@
       "category": "public.app-category.education",
       "icon": "build/icon.png",
       "hardenedRuntime": false,
-      "artifactName": "AttendSure-macOS-${version}-${arch}.${ext}",
+      "artifactName": "AttendSure-macOS-v${version}-${arch}.${ext}",
       "extendInfo": {
         "NSCameraUsageDescription": "AttendSure uses the built-in webcam to scan official student QR ID cards.",
         "NSLocationWhenInUseUsageDescription": "AttendSure uses location services to display campus boundary coordinates."
@@ -81,9 +86,10 @@
     },
     "linux": {
       "category": "Education",
+      "executableName": "attendsure",
       "icon": "build/icon.png",
       "maintainer": "AttendSure <admin@attendsure.app>",
-      "artifactName": "AttendSure-Linux-${version}-${arch}.${ext}",
+      "artifactName": "AttendSure-Linux-v${version}-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage",
@@ -102,7 +108,7 @@
       ]
     },
     "portable": {
-      "artifactName": "AttendSure-Portable-${version}-${arch}.exe"
+      "artifactName": "AttendSure-Portable-v${version}-${arch}.exe"
     },
     "nsis": {
       "oneClick": false,
@@ -110,7 +116,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "AttendSure",
-      "artifactName": "AttendSure-Setup-${version}.exe"
+      "artifactName": "AttendSure-Setup-v${version}.exe"
     }
   },
   "dependencies": {

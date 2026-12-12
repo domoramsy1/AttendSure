@@ -12,6 +12,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useCompliance } from '../../context/ComplianceContext';
 import { isSafeImageUrl, SEAL_COLORS } from '../../theme/tokens';
 import { AttendSureLogo } from '../common/AttendSureLogo';
+import { CachedImage } from '../common/CachedImage';
 import { canViewTab } from '../../utils/permissions';
 import type { UserSession } from '../../types/section';
 import type { TabBadgeCounts } from './Header';
@@ -33,6 +34,8 @@ import {
   QrCode,
   LayoutGrid,
   HelpCircle,
+  Info,
+  MessageSquarePlus,
   History,
   FileText,
   ClipboardList,
@@ -72,6 +75,8 @@ interface SidebarProps {
   allowedTabs?: NavItemKey[];
   badgeCounts?: TabBadgeCounts;
   onOpenManual?: () => void;
+  onOpenAbout?: () => void;
+  onOpenFeedback?: () => void;
 }
 
 interface NavItem {
@@ -118,6 +123,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   allowedTabs,
   badgeCounts = {},
   onOpenManual,
+  onOpenAbout,
+  onOpenFeedback,
 }) => {
   const { tokens, brand } = useTheme();
   const { t } = useCompliance();
@@ -342,9 +349,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 flexShrink: 0,
               }}
             >
-              <img
+              <CachedImage
                 src={safeLogo}
                 alt="School Seal"
+                scope="public"
                 onError={() => setLogoFailed(true)}
                 style={{
                   maxWidth: '100%',
@@ -557,38 +565,118 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ))}
       </nav>
 
-      {onOpenManual && (
-        <div style={{ padding: isCollapsed ? '4px 6px' : '4px 8px' }}>
-          <button
-            type="button"
-            onClick={onOpenManual}
-            title="Open User Manual & Guided Tour"
-            style={{
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: isCollapsed ? 'center' : 'flex-start',
-              gap: 9,
-              height: 34,
-              padding: isCollapsed ? 0 : '0 10px',
-              borderRadius: 9,
-              borderWidth: 1,
-              borderStyle: 'solid',
-              borderColor: tokens.borderSubtle,
-              backgroundColor: tokens.bgSurfaceSubtle,
-              color: brand.primary,
-              cursor: 'pointer',
-              fontSize: '0.75rem',
-              fontWeight: 700,
-            }}
-          >
-            <HelpCircle size={16} />
-            {!isCollapsed && <span>User Manual</span>}
-          </button>
+      {(onOpenManual || onOpenAbout || onOpenFeedback) && (
+        <div
+          style={{
+            padding: isCollapsed ? '4px 6px' : '4px 8px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+          }}
+        >
+          {onOpenManual && (
+            <button
+              type="button"
+              onClick={onOpenManual}
+              title="Open User Manual & Guided Tour"
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: isCollapsed ? 'center' : 'flex-start',
+                gap: 9,
+                height: 32,
+                padding: isCollapsed ? 0 : '0 10px',
+                borderRadius: 9,
+                borderWidth: 1,
+                borderStyle: 'solid',
+                borderColor: tokens.borderSubtle,
+                backgroundColor: tokens.bgSurfaceSubtle,
+                color: brand.primary,
+                cursor: 'pointer',
+                fontSize: '0.74rem',
+                fontWeight: 700,
+              }}
+            >
+              <HelpCircle size={15} />
+              {!isCollapsed && <span>User Manual</span>}
+            </button>
+          )}
+          {(onOpenAbout || onOpenFeedback) && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: isCollapsed ? 'column' : 'row',
+                gap: 4,
+              }}
+            >
+              {onOpenAbout && (
+                <button
+                  type="button"
+                  onClick={onOpenAbout}
+                  title="About AttendSure & Version Info"
+                  style={{
+                    flex: 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    height: 30,
+                    padding: isCollapsed ? 0 : '0 8px',
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderStyle: 'solid',
+                    borderColor: tokens.borderSubtle,
+                    backgroundColor: tokens.bgSurfaceSubtle,
+                    color: tokens.textSecondary,
+                    cursor: 'pointer',
+                    fontSize: '0.70rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  <Info size={14} />
+                  {!isCollapsed && <span>About</span>}
+                </button>
+              )}
+              {onOpenFeedback && (
+                <button
+                  type="button"
+                  onClick={onOpenFeedback}
+                  title="Send Feedback or Report an Issue"
+                  style={{
+                    flex: 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    height: 30,
+                    padding: isCollapsed ? 0 : '0 8px',
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderStyle: 'solid',
+                    borderColor: tokens.borderSubtle,
+                    backgroundColor: tokens.bgSurfaceSubtle,
+                    color: tokens.textSecondary,
+                    cursor: 'pointer',
+                    fontSize: '0.70rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  <MessageSquarePlus size={14} />
+                  {!isCollapsed && <span>Feedback</span>}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
       <div
+        title={
+          isCollapsed
+            ? `${session?.teacher_name || session?.username || 'Teacher'} • ${role}`
+            : undefined
+        }
         style={{
           padding: isCollapsed ? '8px 0' : '8px 10px',
           borderTopWidth: 1,
@@ -597,7 +685,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: isCollapsed ? 'center' : 'flex-start',
-          gap: 8,
+          gap: isCollapsed ? 0 : 8,
+          minHeight: 47,
+          boxSizing: 'border-box',
+          transition: 'padding 0.2s ease, gap 0.2s ease',
         }}
       >
         <div
@@ -607,18 +698,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
             borderRadius: '50%',
             overflow: 'hidden',
             backgroundColor: tokens.primaryLight,
+            border: `1px solid ${tokens.borderSubtle}`,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             flexShrink: 0,
+            boxSizing: 'border-box',
           }}
         >
           {safeUserPhoto ? (
-            <img
+            <CachedImage
               src={safeUserPhoto}
-              alt="User"
+              alt={session?.teacher_name || session?.username || 'User'}
+              scope="private"
               onError={() => setPhotoFailed(true)}
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              fallback={
+                <span style={{ fontWeight: 800, fontSize: '0.78rem', color: brand.primary }}>
+                  {(session?.teacher_name || session?.username || 'U').charAt(0).toUpperCase()}
+                </span>
+              }
             />
           ) : (
             <span style={{ fontWeight: 800, fontSize: '0.78rem', color: brand.primary }}>
@@ -626,23 +725,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
           )}
         </div>
-        {!isCollapsed && (
-          <div style={{ minWidth: 0 }}>
-            <div
-              style={{
-                fontSize: '0.75rem',
-                fontWeight: 800,
-                color: tokens.textPrimary,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {session?.teacher_name || session?.username || 'Teacher'}
-            </div>
-            <div style={{ fontSize: '0.60rem', fontWeight: 700, color: tokens.textMuted }}>{role}</div>
+        <div
+          aria-hidden={isCollapsed}
+          style={{
+            minWidth: 0,
+            maxWidth: isCollapsed ? 0 : 138,
+            opacity: isCollapsed ? 0 : 1,
+            visibility: isCollapsed ? 'hidden' : 'visible',
+            overflow: 'hidden',
+            whiteSpace: 'nowrap',
+            pointerEvents: isCollapsed ? 'none' : 'auto',
+            transition: 'max-width 0.2s ease, opacity 0.16s ease',
+          }}
+        >
+          <div
+            style={{
+              fontSize: '0.75rem',
+              fontWeight: 800,
+              color: tokens.textPrimary,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {session?.teacher_name || session?.username || 'Teacher'}
           </div>
-        )}
+          <div
+            style={{
+              fontSize: '0.60rem',
+              fontWeight: 700,
+              color: tokens.textMuted,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {role}
+          </div>
+        </div>
       </div>
     </aside>
   );

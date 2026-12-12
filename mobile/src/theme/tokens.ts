@@ -89,6 +89,7 @@ export interface ThemePalette {
   info: string;
   infoLight: string;
   shadowColor: string;
+  modalBackdrop: string;
 }
 
 export const PALETTES: Record<ThemeMode, ThemePalette> = {
@@ -123,6 +124,7 @@ export const PALETTES: Record<ThemeMode, ThemePalette> = {
     info: '#007BFF',
     infoLight: '#E6F2FF',
     shadowColor: '#0B2D63',
+    modalBackdrop: 'rgba(15, 23, 42, 0.6)',
   },
   dark: {
     mode: 'dark',
@@ -155,6 +157,7 @@ export const PALETTES: Record<ThemeMode, ThemePalette> = {
     info: '#4DA3FF',
     infoLight: 'rgba(0, 123, 255, 0.18)',
     shadowColor: '#000000',
+    modalBackdrop: 'rgba(7, 19, 38, 0.72)',
   },
   'high-contrast': {
     mode: 'high-contrast',
@@ -187,6 +190,7 @@ export const PALETTES: Record<ThemeMode, ThemePalette> = {
     info: '#0052B4',
     infoLight: '#DCEBFF',
     shadowColor: '#000000',
+    modalBackdrop: 'rgba(0, 0, 0, 0.72)',
   },
 };
 

@@ -8,7 +8,7 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from apps.accounts.models import TeacherProfile
-from apps.accounts.selectors import resolve_teacher_for_user
+from apps.accounts.selectors import get_dept_head_teacher_ids, resolve_teacher_for_user
 from apps.attendance.models import ExitPass
 from apps.campus.models import (
     CampusBoundary,
@@ -22,7 +22,12 @@ from apps.school.models import SchoolHoliday
 from apps.school.selectors import get_school_metadata
 from common.cache_utils import get_cache_version, get_or_compute_cached, request_cache_host
 from common.exceptions import AppError
-from common.permissions import get_user_role, is_school_leader
+from common.permissions import (
+    get_user_role,
+    is_admin_or_principal,
+    is_department_head,
+    is_school_leader,
+)
 from common.time_utils import format_time_12h, local_month_bounds
 
 
@@ -97,18 +102,26 @@ def _compute_monthly_dtr_data(
     year = int(year)
     role = get_user_role(user)
     leader = is_school_leader(user)
+    exec_leader = is_admin_or_principal(user)
+    dept_head = is_department_head(user)
     own_teacher = resolve_teacher_for_user(user)
+    dept_teacher_ids = get_dept_head_teacher_ids(own_teacher) if (dept_head and own_teacher) else None
 
     if list_only and not teacher_id:
-        teacher_list = (
-            list(
+        if exec_leader:
+            teacher_list = list(
                 TeacherProfile.objects.filter(user__is_active=True)
                 .select_related("user", "department", "position")
                 .order_by("user__last_name", "user__first_name")
             )
-            if leader
-            else ([own_teacher] if own_teacher else [])
-        )
+        elif dept_head and dept_teacher_ids is not None:
+            teacher_list = list(
+                TeacherProfile.objects.filter(user__is_active=True, id__in=dept_teacher_ids)
+                .select_related("user", "department", "position")
+                .order_by("user__last_name", "user__first_name")
+            )
+        else:
+            teacher_list = [own_teacher] if own_teacher else []
         t_ids = [t.id for t in teacher_list]
 
         daily_counts = dict(
@@ -159,6 +172,12 @@ def _compute_monthly_dtr_data(
         if not leader and (not own_teacher or own_teacher.id != teacher_id):
             raise AppError(
                 "FORBIDDEN", "You can only view your own Daily Time Record.", 403
+            )
+        if dept_head and (dept_teacher_ids is None or teacher_id not in dept_teacher_ids):
+            raise AppError(
+                "FORBIDDEN",
+                "You can only view Daily Time Records for teachers in your own department.",
+                403,
             )
         teacher = (
             TeacherProfile.objects.select_related("user", "department", "position")

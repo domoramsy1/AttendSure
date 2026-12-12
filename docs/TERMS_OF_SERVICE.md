@@ -1,7 +1,7 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Terms of Service
 
 **Document Version:** 1.0.0  
-**Effective Date:** December 11, 2026  
+**Effective Date:** December 12, 2026  
 **Platform Scope:** AttendSure Web Portal, Desktop App (Electron — Windows, macOS & Linux), Mobile App (Android & iOS), and Backend Services  
 **Governing Jurisdiction:** Republic of the Philippines
 
@@ -51,7 +51,8 @@ By activating a school deployment, signing in to an AttendSure staff account, or
 
 3.2. **Automated Lockout & Token Revocation.** For institutional security, AttendSure automatically enforces:
 - Rate limiting on sign-in endpoints and a **5-strike temporary lockout (15 minutes)** after repeated failed login attempts.
-- Short-lived access tokens (30 minutes) paired with rotating, blacklisted refresh tokens (7 days).
+- Short-lived access tokens (30 minutes) paired with rotating, blacklisted **30-day refresh tokens** (offline-safe persistent mobile sessions stay signed in across temporary Wi-Fi/mobile-data outages until the user taps Sign Out; normal mobile sign-in preserves active classroom laptop Web Portal sessions).
+- Mandatory single-use server challenge code (`biometric_nonce`) on teacher phone-lock Time In / Time Out checks.
 - Immediate cross-device session revocation upon password change, **Reset Phone Lock**, role modification, account deactivation, or account deletion.
 
 3.3. **1-to-1 Personal Phone Binding.** Teacher daily **Time In** and **Time Out** require the staff member's own bound smartphone equipped with an active OS screen lock (Face Unlock, Fingerprint, PIN, or Pattern). Signing in on a colleague's phone to record attendance on another person's behalf ("proxy punching" or "buddy punching") is strictly prohibited.
@@ -94,9 +95,9 @@ Detailed operational rules are set forth in the [Acceptable Use Policy](ACCEPTAB
 
 ## 6. Campus GPS & Duty-Hours Boundaries
 
-6.1. **Duty-Hours Scope Only.** Mobile GPS verification and periodic on-duty campus heartbeats (every 45 seconds in foreground / 60 seconds in background service) operate **strictly while a staff member is clocked in during official school duty hours** and stop automatically upon **Time Out**.
+6.1. **Duty-Hours Scope Only.** Mobile GPS verification, native OS campus boundary geofencing, and battery-saving periodic on-duty campus heartbeats (every **2.5 minutes / 150 seconds** in foreground and Android foreground service/background task, including offline satellite capture saved in local SQLite until internet returns) operate **strictly while a staff member is clocked in during official school duty hours** and stop automatically upon **Time Out**.
 
-6.2. **Indoor Accuracy & Signal Handling.** Because concrete structures and weather can affect satellite signals, AttendSure applies a server-side indoor accuracy cushion (up to 35 meters) and filters sudden GPS jumps (`GPS Jump Guard`). Staff agree to maintain reasonable phone location settings during duty hours and promptly report legitimate technical issues (such as dead battery or damaged GPS) via **Manual Time Logs** rather than attempting workarounds.
+6.2. **Indoor Accuracy & Signal Handling.** Because concrete structures and weather can affect satellite signals, AttendSure accepts fixes up to **250 meters** accuracy, applies a server-side indoor accuracy cushion (up to **35 meters**), and filters sudden GPS jumps (`GPS Jump Guard`). Staff agree to set Location to **"Allow all the time"** and Battery to **"Unrestricted"** during duty hours and promptly report legitimate technical issues (such as dead battery or damaged GPS) via **Manual Time Logs** rather than attempting workarounds. Only the submitting teacher may cancel a pending Manual Time Log; school leaders must use formal Approve or Reject with review remarks, and declined official locator slips remain locked in the audit trail.
 
 ---
 

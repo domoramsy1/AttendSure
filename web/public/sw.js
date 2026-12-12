@@ -1,9 +1,10 @@
-// AttendSure Desktop App Service Worker (App Shell Support — Never Caches Live API Calls)
+// AttendSure PWA Service Worker (App Shell Only — NEVER Caches Live APIs, Sessions, or Protected Media)
 // File: D:\AttendSure\web\public\sw.js
 
-const SHELL_CACHE = 'attendsure-desktop-shell-v2';
+const SHELL_CACHE = 'attendsure-pwa-shell-v4';
 const SHELL_ASSETS = [
   '/',
+  '/index.html',
   '/manifest.webmanifest',
   '/favicon.ico',
   '/favicon.png',
@@ -11,6 +12,8 @@ const SHELL_ASSETS = [
   '/icon-192.png',
   '/icon-512.png',
 ];
+
+const STATIC_EXT_RE = /\.(?:js|mjs|css|png|jpg|jpeg|webp|svg|ico|woff|woff2|ttf|webmanifest)$/i;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -38,6 +41,9 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
+  // Never intercept authenticated requests carrying Authorization headers
+  if (request.headers && request.headers.has('Authorization')) return;
+
   let url;
   try {
     url = new URL(request.url);
@@ -47,11 +53,12 @@ self.addEventListener('fetch', (event) => {
 
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept live Django APIs, media uploads, admin, or Vite dev/HMR modules
+  // STRICT SECURITY RULE: Never cache or intercept API responses, protected media, admin, or dev modules
   const path = url.pathname;
   if (
     path.startsWith('/api/') ||
     path.startsWith('/media/') ||
+    path.startsWith('/_protected_media/') ||
     path.startsWith('/admin/') ||
     path.startsWith('/@') ||
     path.startsWith('/src/') ||
@@ -60,27 +67,49 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for app shell & static assets with offline cache fallback
-  event.respondWith(
-    fetch(request)
-      .then((networkRes) => {
-        if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
-          const clone = networkRes.clone();
-          caches
-            .open(SHELL_CACHE)
-            .then((cache) => cache.put(request, clone))
-            .catch(() => {});
-        }
-        return networkRes;
-      })
-      .catch(async () => {
-        const cached = await caches.match(request);
+  // Cache-first for immutable hashed Vite static bundles (/assets/*)
+  if (path.startsWith('/assets/') && STATIC_EXT_RE.test(path)) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
         if (cached) return cached;
-        if (request.mode === 'navigate') {
-          const fallbackRoot = await caches.match('/');
-          if (fallbackRoot) return fallbackRoot;
-        }
-        throw new Error('Offline and resource not cached');
+        return fetch(request).then((networkRes) => {
+          if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
+            const clone = networkRes.clone();
+            caches
+              .open(SHELL_CACHE)
+              .then((cache) => cache.put(request, clone))
+              .catch(() => {});
+          }
+          return networkRes;
+        });
       })
-  );
+    );
+    return;
+  }
+
+  // Network-first for navigation HTML and public shell icons/manifest
+  if (request.mode === 'navigate' || STATIC_EXT_RE.test(path)) {
+    event.respondWith(
+      fetch(request)
+        .then((networkRes) => {
+          if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
+            const clone = networkRes.clone();
+            caches
+              .open(SHELL_CACHE)
+              .then((cache) => cache.put(request, clone))
+              .catch(() => {});
+          }
+          return networkRes;
+        })
+        .catch(async () => {
+          const cached = await caches.match(request);
+          if (cached) return cached;
+          if (request.mode === 'navigate') {
+            const fallbackRoot = (await caches.match('/')) || (await caches.match('/index.html'));
+            if (fallbackRoot) return fallbackRoot;
+          }
+          throw new Error('Offline and app shell resource not cached');
+        })
+    );
+  }
 });

@@ -9,6 +9,7 @@
 import React from 'react';
 import { useSchool } from '../../context/SchoolContext';
 import { useTheme } from '../../context/ThemeContext';
+import { getWebAppVersion } from '../help/aboutContent';
 import { Building2 } from 'lucide-react';
 
 export interface FooterProps {
@@ -17,15 +18,20 @@ export interface FooterProps {
   divisionOrCity?: string;
   isDatabaseConnected?: boolean;
   isGateSystemOnline?: boolean;
+  onOpenAbout?: () => void;
+  onOpenFeedback?: () => void;
 }
 
 export const Footer: React.FC<FooterProps> = ({
   schoolName,
   schoolId,
   divisionOrCity,
+  onOpenAbout,
+  onOpenFeedback,
 }) => {
   const { school } = useSchool();
   const { tokens, brand } = useTheme();
+  const appVersion = getWebAppVersion();
 
   const activeSchoolName = schoolName?.trim() || school.school_name?.trim() || 'AttendSure School Portal';
   const activeSchoolId = schoolId?.trim() || school.school_id?.trim() || '—';
@@ -65,8 +71,44 @@ export const Footer: React.FC<FooterProps> = ({
         )}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-        <span style={{ color: tokens.textMuted, fontSize: '0.68rem' }}>&copy; 2026 AttendSure &bull; TechBlazer</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        {onOpenAbout && (
+          <button
+            type="button"
+            onClick={onOpenAbout}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              padding: 0,
+              cursor: 'pointer',
+              fontSize: '0.70rem',
+              fontWeight: 700,
+              color: brand.primary,
+            }}
+          >
+            About
+          </button>
+        )}
+        {onOpenFeedback && (
+          <button
+            type="button"
+            onClick={onOpenFeedback}
+            style={{
+              border: 'none',
+              background: 'transparent',
+              padding: 0,
+              cursor: 'pointer',
+              fontSize: '0.70rem',
+              fontWeight: 700,
+              color: brand.primary,
+            }}
+          >
+            Send Feedback
+          </button>
+        )}
+        <span style={{ color: tokens.textMuted, fontSize: '0.68rem' }}>
+          v{appVersion} &bull; &copy; 2026 AttendSure &bull; TechBlazer
+        </span>
       </div>
     </footer>
   );

@@ -1,12 +1,15 @@
 // AttendSure Mobile - 1080p+ High-Quality Single & Bulk ID Card Exporter (.png/.jpeg/.jpg/.webp/.bmp + ZIP + Print)
 // File: D:\AttendSure\mobile\src\utils\mobileIdCardExporter.ts
 
-import { Platform, Share } from 'react-native';
+import { Platform } from 'react-native';
 import { DEPED_ID_CARD_COLORS, DEPED_STUDENT_ID_COLORS, QR_COLORS } from '../theme/tokens';
 import { resolveMediaUrl } from './helpers';
 import { getServerBaseUrl } from '../services/configService';
+import { ENDPOINTS } from '../api/endpoints';
 import {
+  downloadMobileAuthenticatedExport,
   escapeHtml,
+  exportMobileStructuredDocument,
   fetchMobileSchoolBranding,
   mobileLogoUrlToDataUri,
   printMobileHtml,
@@ -1003,16 +1006,39 @@ export const exportMobileStudentIdImages1080p = async (
   const serverBase = await getServerBaseUrl().catch(() => '');
 
   if (Platform.OS !== 'web' || typeof document === 'undefined') {
-    const summary = students
-      .map(
-        (s, idx) =>
-          `${idx + 1}. ${s.fullName} | LRN: ${s.lrn} | ${s.sectionLabel} | QR: ${s.qrValue || s.lrn}`
-      )
-      .join('\n');
-    await Share.share({
-      title: `DepEd Region X Student IDs (${students.length})`,
-      message: `${school?.school_name || 'AttendSure'} — Student IDs (${students.length})\n\n${summary}\n\nTip: Open AttendSure Web or Desktop to export 1080p .${opts.format.toUpperCase()} PVC image files in bulk.`,
-    });
+    const validIds = students
+      .map((s) => Number(s.id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+    const baseName =
+      students.length === 1
+        ? `DepEd_Student_QR_ID_${students[0].fullName}_${students[0].lrn}`
+        : `DepEd_Student_QR_IDs_${students.length}`;
+    if (validIds.length > 0) {
+      await downloadMobileAuthenticatedExport({
+        method: 'POST',
+        endpoint: ENDPOINTS.REPORT_PRINT_PACK,
+        format: 'pdf',
+        baseFilename: baseName,
+        data: {
+          pack_type: 'QR_ID_CARDS',
+          scope: 'SELECTED',
+          student_ids: validIds,
+          export_format: 'pdf',
+          action_mode: 'EXPORT',
+          download: 1,
+        },
+      });
+    } else {
+      await exportMobileStructuredDocument({
+        format: 'pdf',
+        baseFilename: baseName,
+        title: `Student QR ID Cards (${students.length})`,
+        subtitle: school?.school_name || 'AttendSure School IDs',
+        headers: ['#', 'Student Name', 'LRN', 'Grade & Section', 'QR Value'],
+        rows: students.map((s, idx) => [idx + 1, s.fullName, s.lrn, s.sectionLabel, s.qrValue || s.lrn]),
+        school,
+      });
+    }
     return students.length;
   }
 
@@ -1082,15 +1108,25 @@ export const exportMobileTeacherIdImages1080p = async (
   const serverBase = await getServerBaseUrl().catch(() => '');
 
   if (Platform.OS !== 'web' || typeof document === 'undefined') {
-    const summary = teachers
-      .map(
-        (t, idx) =>
-          `${idx + 1}. ${t.fullName} | ID: ${t.employeeId} | ${t.position} | QR: ${t.qrValue}`
-      )
-      .join('\n');
-    await Share.share({
-      title: `DepEd Employee IDs (${teachers.length})`,
-      message: `${school?.school_name || 'AttendSure'} — Employee IDs (${teachers.length})\n\n${summary}\n\nTip: Open AttendSure Web or Desktop to export 1080p .${opts.format.toUpperCase()} PVC image files in bulk.`,
+    const baseName =
+      teachers.length === 1
+        ? `DepEd_Employee_ID_${teachers[0].fullName}_${teachers[0].employeeId}`
+        : `DepEd_Employee_IDs_${teachers.length}`;
+    await exportMobileStructuredDocument({
+      format: 'pdf',
+      baseFilename: baseName,
+      title: `DepEd Employee ID Cards (${teachers.length})`,
+      subtitle: school?.school_name || 'AttendSure Teacher IDs',
+      headers: ['#', 'Teacher Name', 'Employee ID', 'Position', 'Department', 'QR Code'],
+      rows: teachers.map((t, idx) => [
+        idx + 1,
+        t.fullName,
+        t.employeeId,
+        t.position,
+        t.department || '—',
+        t.qrValue,
+      ]),
+      school,
     });
     return teachers.length;
   }
@@ -1161,13 +1197,39 @@ export const printMobileStudentIdCards = async (
   const serverBase = await getServerBaseUrl().catch(() => '');
 
   if (Platform.OS !== 'web') {
-    const summary = students
-      .map((s, i) => `${i + 1}. ${s.fullName} — LRN: ${s.lrn} (${s.sectionLabel})`)
-      .join('\n');
-    await Share.share({
-      title: `Bulk Student IDs (${students.length})`,
-      message: `${school?.school_name || 'AttendSure'} Student ID Print List (${students.length})\n\n${summary}`,
-    });
+    const validIds = students
+      .map((s) => Number(s.id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+    const baseName =
+      students.length === 1
+        ? `DepEd_Student_QR_ID_${students[0].fullName}_${students[0].lrn}`
+        : `DepEd_Student_QR_IDs_${students.length}`;
+    if (validIds.length > 0) {
+      await downloadMobileAuthenticatedExport({
+        method: 'POST',
+        endpoint: ENDPOINTS.REPORT_PRINT_PACK,
+        format: 'pdf',
+        baseFilename: baseName,
+        data: {
+          pack_type: 'QR_ID_CARDS',
+          scope: 'SELECTED',
+          student_ids: validIds,
+          export_format: 'pdf',
+          action_mode: 'EXPORT',
+          download: 1,
+        },
+      });
+    } else {
+      await exportMobileStructuredDocument({
+        format: 'print',
+        baseFilename: baseName,
+        title: `Student QR ID Cards (${students.length})`,
+        subtitle: school?.school_name || 'AttendSure',
+        headers: ['#', 'Student Name', 'LRN', 'Grade & Section'],
+        rows: students.map((s, i) => [i + 1, s.fullName, s.lrn, s.sectionLabel]),
+        school,
+      });
+    }
     return;
   }
 
@@ -1252,12 +1314,14 @@ export const printMobileTeacherIdCards = async (
   const serverBase = await getServerBaseUrl().catch(() => '');
 
   if (Platform.OS !== 'web') {
-    const summary = teachers
-      .map((t, i) => `${i + 1}. ${t.fullName} — ID: ${t.employeeId} (${t.position})`)
-      .join('\n');
-    await Share.share({
-      title: `Bulk DepEd Employee IDs (${teachers.length})`,
-      message: `${school?.school_name || 'AttendSure'} Employee ID Print List (${teachers.length})\n\n${summary}`,
+    await exportMobileStructuredDocument({
+      format: 'print',
+      baseFilename: `DepEd_Employee_IDs_${teachers.length}`,
+      title: `DepEd Employee IDs (${teachers.length})`,
+      subtitle: school?.school_name || 'AttendSure',
+      headers: ['#', 'Teacher Name', 'Employee ID', 'Position'],
+      rows: teachers.map((t, i) => [i + 1, t.fullName, t.employeeId, t.position]),
+      school,
     });
     return;
   }

@@ -789,6 +789,9 @@ export const SchedulesScreen: React.FC = () => {
           style={styles.listFlex}
           data={activeList}
           keyExtractor={(item) => `${subTab}-${item.id}`}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl

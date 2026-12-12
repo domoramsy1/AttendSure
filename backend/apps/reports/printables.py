@@ -29,7 +29,14 @@ from django.utils.dateparse import parse_date
 from django.utils.html import escape
 
 from apps.accounts.models import TeacherProfile
-from apps.accounts.selectors import get_teacher_section_ids, resolve_teacher_for_user
+from apps.accounts.selectors import (
+    get_dept_head_period_ids,
+    get_dept_head_section_ids,
+    get_dept_head_teacher_ids,
+    get_teacher_manageable_period_ids,
+    get_teacher_section_ids,
+    resolve_teacher_for_user,
+)
 from apps.attendance.models import DailyAttendance
 from apps.school.models import ClassPeriod, SchoolYear, Section, expand_schedule_days
 from apps.school.selectors import format_section_label, get_school_metadata
@@ -37,7 +44,12 @@ from apps.students.models import Enrollment, Student
 from common import cache_utils
 from common.exceptions import AppError
 from common.media import build_media_url
-from common.permissions import get_user_role, is_school_leader
+from common.permissions import (
+    get_user_role,
+    is_admin_or_principal,
+    is_department_head,
+    is_school_leader,
+)
 from common.qr_signer import sign_student_qr
 from common.sorting import extract_grade_number
 from common.time_utils import format_datetime_12h, format_time_12h, format_time_range_12h
@@ -188,6 +200,8 @@ def _check_rbac_and_scope(
     grade_level_id: int | None,
 ) -> dict[str, Any]:
     leader = is_school_leader(user)
+    exec_leader = is_admin_or_principal(user)
+    dept_head = is_department_head(user)
     own_teacher = resolve_teacher_for_user(user)
 
     if pack_type == "TEACHER_DIRECTORY" and not leader:
@@ -206,7 +220,7 @@ def _check_rbac_and_scope(
             400,
         )
 
-    if leader:
+    if exec_leader:
         return {
             "is_leader": True,
             "own_teacher": own_teacher,
@@ -222,6 +236,52 @@ def _check_rbac_and_scope(
             403,
         )
 
+    if dept_head:
+        allowed_teacher_ids = get_dept_head_teacher_ids(own_teacher)
+        allowed_section_ids = get_dept_head_section_ids(own_teacher)
+        allowed_period_ids = get_dept_head_period_ids(own_teacher)
+        if teacher_ids and any(tid not in allowed_teacher_ids for tid in teacher_ids):
+            raise AppError(
+                "FORBIDDEN",
+                "You can only print or download teacher records within your own department.",
+                403,
+            )
+        if section_ids and any(sid not in allowed_section_ids for sid in section_ids):
+            raise AppError(
+                "FORBIDDEN",
+                "You can only print or download class lists for sections inside your department.",
+                403,
+            )
+        if period_ids and any(pid not in allowed_period_ids for pid in period_ids):
+            raise AppError(
+                "FORBIDDEN",
+                "You can only print or download class periods inside your department.",
+                403,
+            )
+        if student_ids:
+            enrolled_allowed = set(
+                Enrollment.objects.filter(
+                    student_id__in=student_ids,
+                    section_id__in=allowed_section_ids,
+                    status__in=["ENROLLED", "TRANSFERRED_IN"],
+                    student__is_active=True,
+                ).values_list("student_id", flat=True)
+            )
+            if any(sid not in enrolled_allowed for sid in student_ids):
+                raise AppError(
+                    "FORBIDDEN",
+                    "One or more selected students are not enrolled in sections under your department.",
+                    403,
+                )
+        return {
+            "is_leader": False,
+            "is_dept_head": True,
+            "own_teacher": own_teacher,
+            "allowed_section_ids": allowed_section_ids,
+            "allowed_teacher_ids": allowed_teacher_ids,
+            "allowed_period_ids": allowed_period_ids,
+        }
+
     can_teach = bool(own_teacher.can_handle_classes)
     if not can_teach and pack_type in (
         "CLASS_LIST",
@@ -236,11 +296,7 @@ def _check_rbac_and_scope(
         )
 
     allowed_section_ids = set(get_teacher_section_ids(own_teacher))
-    allowed_period_ids = set(
-        ClassPeriod.objects.filter(is_active=True)
-        .filter(Q(teacher=own_teacher) | Q(section_id__in=allowed_section_ids))
-        .values_list("id", flat=True)
-    )
+    allowed_period_ids = set(get_teacher_manageable_period_ids(own_teacher))
 
     if teacher_ids and any(tid != own_teacher.id for tid in teacher_ids):
         raise AppError(
@@ -281,6 +337,7 @@ def _check_rbac_and_scope(
 
     return {
         "is_leader": False,
+        "is_dept_head": False,
         "own_teacher": own_teacher,
         "allowed_section_ids": allowed_section_ids,
         "allowed_teacher_ids": {own_teacher.id},
@@ -332,8 +389,11 @@ def _build_class_schedule_data(
     )
 
     if not access["is_leader"]:
-        own_teacher = access["own_teacher"]
-        qs = qs.filter(teacher=own_teacher)
+        if access.get("is_dept_head") and access.get("allowed_period_ids") is not None:
+            qs = qs.filter(id__in=access["allowed_period_ids"])
+        else:
+            own_teacher = access["own_teacher"]
+            qs = qs.filter(teacher=own_teacher)
 
     if teacher_ids:
         qs = qs.filter(teacher_id__in=teacher_ids)
@@ -753,6 +813,7 @@ def _build_teacher_directory_data(
     *,
     teacher_ids: list[int],
     school_year: str,
+    allowed_teacher_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     qs = TeacherProfile.objects.filter(user__is_active=True).select_related(
         "user",
@@ -760,6 +821,8 @@ def _build_teacher_directory_data(
         "department",
         "position",
     )
+    if allowed_teacher_ids is not None:
+        qs = qs.filter(id__in=allowed_teacher_ids)
     if teacher_ids:
         qs = qs.filter(id__in=teacher_ids)
 
@@ -910,7 +973,11 @@ def _build_complete_teacher_packet_data(
         for tid in adviser_section_ids_by_teacher.keys()
         if tid not in included_teacher_ids
         and (not teacher_ids or tid in teacher_ids)
-        and (access["is_leader"] or (access["own_teacher"] and tid == access["own_teacher"].id))
+        and (
+            access["is_leader"]
+            or (access["allowed_teacher_ids"] is not None and tid in access["allowed_teacher_ids"])
+            or (access["own_teacher"] and tid == access["own_teacher"].id)
+        )
     }
     if adviser_only_ids:
         for t in (
@@ -1120,6 +1187,7 @@ def _compute_print_pack_payload(
         body = _build_teacher_directory_data(
             teacher_ids=teacher_ids,
             school_year=school_year,
+            allowed_teacher_ids=access.get("allowed_teacher_ids"),
         )
     else:
         body = _build_complete_teacher_packet_data(

@@ -28,6 +28,7 @@ export const API_ROUTES = {
     notificationsMarkSeen: '/v1/accounts/notifications/mark-seen/',
     onboardingComplete: '/v1/accounts/onboarding/complete/',
     onboardingReset: '/v1/accounts/onboarding/reset/',
+    feedback: '/v1/accounts/feedback/',
     departments: '/v1/accounts/departments/',
     teachers: '/v1/accounts/teachers/',
     teachersDropdown: '/v1/accounts/teachers/dropdown/',

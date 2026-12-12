@@ -175,7 +175,7 @@ Under **NPC Circular 16-03**, notification is mandatory within **72 hours** when
 2. **Notify Affected Data Subjects:** Issue a clear plain-English (and Filipino, where appropriate) notice to affected school staff and—where minor learner SF1 records are affected—through the School Registrar/DPO's official school communication channel explaining what happened, what records were affected, what steps the school took, and who to contact for assistance.
 
 ### Phase 5: Recovery & Post-Incident Documentation (Days 3–14)
-1. Patch the root cause (e.g., enforce workstation auto-lock, retrain staff, verify Nginx `https://attendsure.app` HTTPS & private `/media/` `X-Accel-Redirect` rules with zero public `/media/` alias, run `python scripts/audit_codebase.py` — verifying all 8 security/permission gates including 184 Web/Mobile role checks — and confirm all **224 automated backend tests** pass).
+1. Patch the root cause (e.g., enforce workstation auto-lock, retrain staff, verify Nginx `https://attendsure.app` HTTPS & private `/media/` `X-Accel-Redirect` rules with zero public `/media/` alias, run `python scripts/audit_codebase.py` — verifying all 8 security/permission gates including 184 Web/Mobile role checks — and confirm all **239 automated backend tests** pass).
 2. File a complete post-incident summary with the School Principal and DPO and submit any required NPC follow-up report.
 3. Confirm staff can access and download the latest **User Manual, Terms of Service, Privacy Policy, and Acceptable Use Policy** inside both the Web Portal and Mobile App.
 

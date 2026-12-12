@@ -43,6 +43,7 @@ import { canApproveOrCancelLocatorSlip, canIssueStudentExitPass } from '../utils
 import { formatDateTime12h, formatTime12h, getManilaDateString, getServerNow, getServerNowMs } from '../utils/formatters';
 import { confirmAction, isCanceledError, resolveMediaUrl, showNotice } from '../utils/helpers';
 import { getServerBaseUrl } from '../services/configService';
+import { dbGetCachedJson, dbSetCachedJson } from '../services/offlineDb';
 import ChipRow from '../components/common/ChipRow';
 import MobileExportBar from '../components/common/MobileExportBar';
 import {
@@ -133,8 +134,12 @@ export const GatePassScreen: React.FC<GatePassScreenProps> = ({ onBack }) => {
       if (!silent) {
         if (isMountedRef.current) setLoading(true);
         try {
-          const [cached, base] = await Promise.all([
+          const userScope = `user:${user?.id ?? 'anon'}`;
+          const [cached, sqliteCached, base] = await Promise.all([
             AsyncStorage.getItem(passesCacheKey),
+            dbGetCachedJson<{ results?: ExitPassItem[] } | ExitPassItem[]>('exit_passes', userScope).catch(
+              () => null
+            ),
             getServerBaseUrl(),
           ]);
           if (isMountedRef.current && !controller.signal.aborted) {
@@ -142,6 +147,14 @@ export const GatePassScreen: React.FC<GatePassScreenProps> = ({ onBack }) => {
             if (cached) {
               const parsed = JSON.parse(cached);
               if (Array.isArray(parsed)) setPasses(parsed);
+            } else if (sqliteCached?.data) {
+              const rawSql = sqliteCached.data;
+              const sqlList = Array.isArray(rawSql)
+                ? rawSql
+                : Array.isArray(rawSql?.results)
+                  ? rawSql.results
+                  : [];
+              if (sqlList.length > 0) setPasses(sqlList);
             }
           }
         } catch {}
@@ -172,6 +185,9 @@ export const GatePassScreen: React.FC<GatePassScreenProps> = ({ onBack }) => {
               : [];
           setPasses(list);
           AsyncStorage.setItem(passesCacheKey, JSON.stringify(list)).catch(() => {});
+          if (user?.id) {
+            void dbSetCachedJson('exit_passes', `user:${user.id}`, list);
+          }
         }
 
         if (stuRes.status === 'fulfilled' && stuRes.value?.data) {
@@ -799,6 +815,10 @@ export const GatePassScreen: React.FC<GatePassScreenProps> = ({ onBack }) => {
           style={styles.listFlex}
           data={filteredPasses}
           keyExtractor={(item) => String(item.id)}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl

@@ -44,8 +44,8 @@ const DEFAULT_FILTER_CONFIG: GpsJumpFilterConfig = {
   maxNormalSpeedMetersPerSecond: 45,
   // A second reading within 100 meters confirms the teacher really moved there
   confirmMatchDistanceMeters: 100,
-  // Keep a waiting jump for up to 2 minutes before clearing it
-  confirmWindowMs: 120_000,
+  // Keep a waiting jump for up to 3 minutes so a confirming ping on the next 2.5-minute cycle succeeds
+  confirmWindowMs: 180_000,
 };
 
 const EARTH_RADIUS_METERS = 6_371_000;

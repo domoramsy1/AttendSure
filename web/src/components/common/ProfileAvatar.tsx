@@ -2,16 +2,18 @@
 // File: D:\AttendSure\web\src\components\common\ProfileAvatar.tsx
 
 /**
- * AttendSure - Reusable User & Teacher Avatar
- * Replaces duplicate implementations across TeachersTab, DTRTab, and MyAssignedClassesTab.
+ * AttendSure - Reusable Offline-Safe User, Teacher & Student Avatar
+ * Uses IndexedDB-backed CachedImage so teacher and student photos render
+ * cleanly online and offline without broken image icons.
  * File: web/src/components/common/ProfileAvatar.tsx
  */
 
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { User } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { isSafeImageUrl } from '../../theme/tokens';
 import { resolveMediaUrl } from '../../api/client';
+import { CachedImage } from './CachedImage';
 
 interface ProfileAvatarProps {
   photoUrl?: string | null;
@@ -27,14 +29,7 @@ export const ProfileAvatar: React.FC<ProfileAvatarProps> = ({
   iconSize = 19,
 }) => {
   const { tokens } = useTheme();
-  const [imageFailed, setImageFailed] = useState(false);
-
-  useEffect(() => {
-    setImageFailed(false);
-  }, [photoUrl]);
-
   const resolvedPhotoUrl = isSafeImageUrl(photoUrl) ? resolveMediaUrl(photoUrl) : null;
-  const hasPhoto = Boolean(resolvedPhotoUrl);
 
   return (
     <div
@@ -52,16 +47,13 @@ export const ProfileAvatar: React.FC<ProfileAvatarProps> = ({
       }}
       title={name}
     >
-      {hasPhoto && !imageFailed ? (
-        <img
-          src={resolvedPhotoUrl!}
-          alt={name}
-          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-          onError={() => setImageFailed(true)}
-        />
-      ) : (
-        <User size={iconSize} color={tokens.textMuted} />
-      )}
+      <CachedImage
+        src={resolvedPhotoUrl}
+        alt={name}
+        scope="private"
+        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+        fallback={<User size={iconSize} color={tokens.textMuted} />}
+      />
     </div>
   );
 };

@@ -131,9 +131,22 @@ def inspect_system_versions() -> dict[str, Any]:
             m = re.search(r"\*\*Document Version:\*\*\s*([^\n|]+)", head)
             doc_versions[md_file.name] = m.group(1).strip() if m else ""
 
-    canonical = git_tag if re.match(r"^\d+\.\d+\.\d+$", git_tag) else (web_ver or mobile_pkg_ver or "1.0.0")
+    version_file = PROJECT_ROOT / "VERSION"
+    root_ver = ""
+    if version_file.is_file():
+        try:
+            root_ver = version_file.read_text(encoding="utf-8").strip().lstrip("vV")
+        except Exception:
+            root_ver = ""
+
+    canonical = (
+        root_ver
+        if re.match(r"^\d+\.\d+\.\d+$", root_ver)
+        else (web_ver or mobile_pkg_ver or (git_tag if re.match(r"^\d+\.\d+\.\d+$", git_tag) else "1.0.0"))
+    )
     mismatches: list[str] = []
     for label, val in (
+        ("VERSION", root_ver),
         ("web/package.json", web_ver),
         ("mobile/package.json", mobile_pkg_ver),
         ("mobile/app.json", mobile_app_ver),

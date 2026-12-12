@@ -74,7 +74,7 @@
 - **Code References:** `mobile/src/services/gpsPrecision.ts` (`acquirePreciseCampusLocation`, `mergePreciseGpsSamples`) and `mobile/src/context/TeacherDutyLocationContext.tsx` (`applyStationaryFilter`).
 
 ### 1.4. Travel Speed & GPS Jump Guard (Anti-Teleportation)
-- **Plain-English Explanation:** To stop sudden indoor GPS bounces from triggering false loafing alerts (or fake GPS jumping across town), AttendSure calculates travel speed between consecutive pings. Any impossible jump (`>= 200 m` on server / `>= 150 m` on mobile faster than `45 m/s = 162 km/h` within 5 minutes) is held and **ignored unless a 2nd ping confirms the new spot within `100 m` and `2 minutes`**.
+- **Plain-English Explanation:** To stop sudden indoor GPS bounces from triggering false loafing alerts (or fake GPS jumping across town), AttendSure calculates travel speed between consecutive pings. Any impossible jump (`>= 200 m` on server / `>= 150 m` on mobile faster than `45 m/s = 162 km/h` within 5 minutes) is held and **ignored unless a 2nd ping confirms the new spot within `100 m` and `3 minutes` (`180 s`, matching the 2.5-minute battery-saving telemetry interval)**.
 - **Exact Formula:**
   $$\text{Speed (m/s)} = \frac{\text{Haversine Distance}(\text{prev}, \text{new})}{\max(\Delta t_{\text{seconds}},\ 1.0)}$$
   - Hard speed limit on server check: **`55 m/s` (`198 km/h`)**.
@@ -82,7 +82,7 @@
 - **Worked Example:**
   - Teacher's previous ping was 5 seconds ago inside school; next reading bounces `300 m` away.
   - Speed = `300 / 5 = 60.0 m/s` (`216 km/h > 162 km/h`).
-  - Result: **Ignored (`GPS_JUMP_IGNORED`)** until a second reading confirms the teacher is actually within `100 m` of that spot within `120 s`.
+  - Result: **Ignored (`GPS_JUMP_IGNORED`)** until a second reading confirms the teacher is actually within `100 m` of that spot within `180 s`.
 - **Code References:** `backend/apps/campus/gps_jump_guard.py` (`check_teacher_gps_jump`) and `mobile/src/services/gpsJumpFilter.ts` (`TeacherGpsJumpFilter`).
 
 ---

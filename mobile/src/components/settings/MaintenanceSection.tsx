@@ -28,8 +28,6 @@ export interface MaintenanceSectionProps {
   healthStats: MaintenanceHealthStats;
   maintBusy: string | null;
   onRunAction: (key: MaintenanceActionKey) => void;
-  serverBase?: string;
-  onOpenServerConfig?: () => void;
 }
 
 const MAINTENANCE_ACTIONS: Array<{
@@ -68,8 +66,6 @@ export const MaintenanceSection: React.FC<MaintenanceSectionProps> = ({
   healthStats,
   maintBusy,
   onRunAction,
-  serverBase,
-  onOpenServerConfig,
 }) => {
   const { palette, fonts } = useThemeMode();
   const styles = useMemo(() => createStyles(palette, fonts), [palette, fonts]);
@@ -150,31 +146,6 @@ export const MaintenanceSection: React.FC<MaintenanceSectionProps> = ({
           </TouchableOpacity>
         ))}
       </View>
-
-      {onOpenServerConfig ? (
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Advanced School Server Connection</Text>
-          <Text style={styles.cardSubtitle}>
-            Change the HTTPS school server address if your school moves to a new domain. Only system admins can open this setting.
-          </Text>
-          <TouchableOpacity
-            style={styles.maintRow}
-            onPress={onOpenServerConfig}
-            activeOpacity={0.85}
-          >
-            <View style={styles.maintIconBox}>
-              <Ionicons name="server-outline" size={18} color={palette.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.maintTitle}>Configure Server Address</Text>
-              <Text style={styles.maintSub} numberOfLines={1}>
-                {serverBase || 'Using default school server'}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
-          </TouchableOpacity>
-        </View>
-      ) : null}
     </>
   );
 };

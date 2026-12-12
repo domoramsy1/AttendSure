@@ -24,7 +24,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { apiClient } from '../api/client';
+import { apiClient, isDeviceConnected } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
 import { useThemeMode } from '../context/ThemeContext';
@@ -33,6 +33,8 @@ import { canScanStudentQr, canViewTab, canViewTeacherDirectory } from '../utils/
 import { isCanceledError, showNotice } from '../utils/helpers';
 import { getManilaParts, getServerNow } from '../utils/formatters';
 import {
+  playSoundFeedback,
+  preloadSoundEffects,
   startScheduleAlarmLoop,
   stopScheduleAlarmLoop,
   type AlarmToneKind,
@@ -172,6 +174,18 @@ export const MainTabNavigator: React.FC = () => {
 
   const isMounted = useRef<boolean>(true);
   const dtrAbortRef = useRef<AbortController | null>(null);
+  const userRef = useRef(user);
+  userRef.current = user;
+  const userId = user?.id ?? null;
+  const notifInFlightRef = useRef<Promise<void> | null>(null);
+  const lastNotifFetchAtRef = useRef<number>(0);
+  const prevUnreadNotifCountRef = useRef<number | null>(null);
+  const alarmSyncInFlightRef = useRef<Promise<void> | null>(null);
+
+  useEffect(() => {
+    void preloadSoundEffects();
+  }, []);
+  const lastAlarmSyncAtRef = useRef<number>(0);
 
   const [alarmsEnabled, setAlarmsEnabled] = useState<boolean>(true);
   const alarmsEnabledRef = useRef<boolean>(true);
@@ -197,12 +211,13 @@ export const MainTabNavigator: React.FC = () => {
 
   const applyNotificationsPayload = useCallback(
     (data: MobileNotificationsResponse | null | undefined) => {
-      if (!data || !isMounted.current) return;
+      const activeUser = userRef.current;
+      if (!data || !isMounted.current || !activeUser) return;
       const rawItems = Array.isArray(data.items) ? data.items : [];
       const items = rawItems.filter((it) => {
         const category = String(it?.category || '').trim();
         const mappedTab = (SERVER_CATEGORY_TO_MOBILE_TAB[category] || category) as TabType;
-        return !mappedTab || canViewTab(user, mappedTab);
+        return !mappedTab || canViewTab(activeUser, mappedTab);
       });
       const rawBadges = data.badges && typeof data.badges === 'object' ? data.badges : {};
       const nextBadges: Partial<Record<TabType, number>> = {};
@@ -210,40 +225,70 @@ export const MainTabNavigator: React.FC = () => {
       Object.entries(rawBadges).forEach(([serverCategory, rawCount]) => {
         const count = Number(rawCount || 0);
         const mappedTab = (SERVER_CATEGORY_TO_MOBILE_TAB[serverCategory] || serverCategory) as TabType;
-        if (count > 0 && canViewTab(user, mappedTab)) {
+        if (count > 0 && canViewTab(activeUser, mappedTab)) {
           nextBadges[mappedTab] = (nextBadges[mappedTab] || 0) + count;
           allowedBadgeSum += count;
         }
       });
-      setNotifications(items);
-      setMobileBadges(nextBadges);
-      setTotalUnreadNotifications(
+      const nextUnreadCount =
         allowedBadgeSum > 0
           ? allowedBadgeSum
-          : items.filter((it) => !it.is_seen).length
-      );
+          : items.filter((it) => !it.is_seen).length;
+      if (
+        prevUnreadNotifCountRef.current !== null &&
+        nextUnreadCount > prevUnreadNotifCountRef.current
+      ) {
+        void playSoundFeedback('alert');
+      }
+      prevUnreadNotifCountRef.current = nextUnreadCount;
+      setNotifications(items);
+      setMobileBadges(nextBadges);
+      setTotalUnreadNotifications(nextUnreadCount);
       if (data.category_labels && typeof data.category_labels === 'object') {
         setNotificationCategoryLabels(data.category_labels);
       }
     },
-    [user]
+    []
   );
 
-  const loadNotifications = useCallback(async () => {
-    if (!user) return;
-    try {
-      const res = await apiClient.get<MobileNotificationsResponse>(ENDPOINTS.NOTIFICATIONS, {
-        params: { nocache: 1 },
-      });
-      applyNotificationsPayload(res.data);
-    } catch {
-      // Non-critical background notification poll
-    }
-  }, [user, applyNotificationsPayload]);
+  const loadNotifications = useCallback(
+    async (force = false) => {
+      if (!userRef.current) return;
+      if (!(await isDeviceConnected())) return;
+      const now = Date.now();
+      if (notifInFlightRef.current) {
+        return notifInFlightRef.current;
+      }
+      if (!force && now - lastNotifFetchAtRef.current < 5_000) {
+        return;
+      }
+      lastNotifFetchAtRef.current = now;
+
+      let task: Promise<void> | null = null;
+      task = (async () => {
+        try {
+          const res = await apiClient.get<MobileNotificationsResponse>(ENDPOINTS.NOTIFICATIONS, {
+            params: { nocache: 1 },
+          });
+          applyNotificationsPayload(res.data);
+        } catch {
+          // Non-critical background notification poll
+        } finally {
+          if (notifInFlightRef.current === task) {
+            notifInFlightRef.current = null;
+          }
+        }
+      })();
+
+      notifInFlightRef.current = task;
+      return task;
+    },
+    [applyNotificationsPayload]
+  );
 
   const markNotificationCategorySeen = useCallback(
     (categoryOrAll: string) => {
-      if (!user) return;
+      if (!userRef.current) return;
       const target = String(categoryOrAll || '').trim();
       if (!target) return;
       apiClient
@@ -255,11 +300,13 @@ export const MainTabNavigator: React.FC = () => {
         })
         .catch(() => {});
     },
-    [user, applyNotificationsPayload]
+    [applyNotificationsPayload]
   );
 
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
+      lastNotifFetchAtRef.current = 0;
+      prevUnreadNotifCountRef.current = null;
       setNotifications([]);
       setMobileBadges({});
       setTotalUnreadNotifications(0);
@@ -274,12 +321,12 @@ export const MainTabNavigator: React.FC = () => {
     const startPolling = () => {
       if (pollHandle) clearInterval(pollHandle);
       pollHandle = setInterval(() => {
-        if (active && appIsActive) void loadNotifications();
+        if (active && appIsActive) void loadNotifications(false);
       }, 45_000);
     };
 
     if (appIsActive) {
-      void loadNotifications();
+      void loadNotifications(true);
       startPolling();
     }
 
@@ -289,7 +336,7 @@ export const MainTabNavigator: React.FC = () => {
       appIsActive = nextActive;
       if (nextActive) {
         startPolling();
-        if (becameActive && active) void loadNotifications();
+        if (becameActive && active) void loadNotifications(false);
       } else if (pollHandle) {
         clearInterval(pollHandle);
         pollHandle = null;
@@ -297,7 +344,7 @@ export const MainTabNavigator: React.FC = () => {
     });
 
     const notifEventSub = DeviceEventEmitter.addListener('attendsure:notifications-updated', () => {
-      if (active) void loadNotifications();
+      if (active) void loadNotifications(true);
     });
 
     return () => {
@@ -306,7 +353,7 @@ export const MainTabNavigator: React.FC = () => {
       appSub.remove();
       notifEventSub.remove();
     };
-  }, [user, loadNotifications]);
+  }, [userId, loadNotifications]);
 
   const navigateToTab = useCallback(
     (nextTab: TabType) => {
@@ -406,120 +453,148 @@ export const MainTabNavigator: React.FC = () => {
   }, [triggerMobileAlarm]);
 
   useEffect(() => {
-    if (!user || !alarmsEnabled) {
+    if (!userId || !alarmsEnabled) {
+      lastAlarmSyncAtRef.current = 0;
       stopScheduleAlarmLoop();
       return;
     }
     let active = true;
     const controller = new AbortController();
 
-    const syncAlarmData = async () => {
-      try {
-        const [campusRes, classesRes] = await Promise.allSettled([
-          apiClient.get<{
-            duty_start_time?: string;
-            duty_end_time?: string;
-            teacher_list?: Array<{
-              teacher_id?: number;
-              user_id?: number;
-              is_clocked_in?: boolean;
-              has_timed_out?: boolean;
-              time_in?: string | null;
-              time_out?: string | null;
-            }>;
-          }>(ENDPOINTS.CAMPUS_OVERVIEW, { signal: controller.signal }),
-          canScanStudentQr(user)
-            ? apiClient.get<
-                | Array<{
-                    id: number;
-                    subject_code?: string;
-                    subject_title?: string;
-                    subject_name?: string;
-                    section_name?: string;
-                    room_number?: string;
-                    room?: string;
-                    start_time?: string;
-                    end_time?: string;
-                    day_of_week?: string;
-                  }>
-                | { results?: Array<Record<string, unknown>> }
-              >(ENDPOINTS.ATTENDANCE_CLASSES, {
-                params: { summary: 1, mine_only: 1 },
-                signal: controller.signal,
-              })
-            : Promise.resolve({ data: [] }),
-        ]);
+    const syncAlarmData = async (force = false) => {
+      const activeUser = userRef.current;
+      if (!activeUser) return;
+      if (!(await isDeviceConnected())) return;
+      const now = Date.now();
+      if (alarmSyncInFlightRef.current) {
+        return alarmSyncInFlightRef.current;
+      }
+      if (!force && now - lastAlarmSyncAtRef.current < 10_000) {
+        return;
+      }
+      lastAlarmSyncAtRef.current = now;
 
-        if (!active || controller.signal.aborted) return;
+      let task: Promise<void> | null = null;
+      task = (async () => {
+        try {
+          const [campusRes, classesRes] = await Promise.allSettled([
+            apiClient.get<{
+              duty_start_time?: string;
+              duty_end_time?: string;
+              teacher_list?: Array<{
+                teacher_id?: number;
+                user_id?: number;
+                is_clocked_in?: boolean;
+                has_timed_out?: boolean;
+                time_in?: string | null;
+                time_out?: string | null;
+              }>;
+            }>(ENDPOINTS.CAMPUS_OVERVIEW, { signal: controller.signal }),
+            canScanStudentQr(activeUser)
+              ? apiClient.get<
+                  | Array<{
+                      id: number;
+                      subject_code?: string;
+                      subject_title?: string;
+                      subject_name?: string;
+                      section_name?: string;
+                      room_number?: string;
+                      room?: string;
+                      start_time?: string;
+                      end_time?: string;
+                      day_of_week?: string;
+                    }>
+                  | { results?: Array<Record<string, unknown>> }
+                >(ENDPOINTS.ATTENDANCE_CLASSES, {
+                  params: { summary: 1, mine_only: 1 },
+                  signal: controller.signal,
+                })
+              : Promise.resolve({ data: [] }),
+          ]);
 
-        let dutyStartTime = '';
-        let dutyEndTime = '';
-        let isTimedInToday = false;
-        let hasTimedOutToday = false;
+          if (!active || controller.signal.aborted) return;
 
-        if (campusRes.status === 'fulfilled' && campusRes.value?.data) {
-          const campus = campusRes.value.data;
-          const ownTeacher = Array.isArray(campus.teacher_list)
-            ? campus.teacher_list.find(
-                (t) =>
-                  (user.teacher_id && Number(t.teacher_id) === Number(user.teacher_id)) ||
-                  (user.id && Number(t.user_id) === Number(user.id))
-              )
-            : undefined;
+          const prev = alarmSnapshotRef.current;
+          let dutyStartTime = prev.dutyStartTime;
+          let dutyEndTime = prev.dutyEndTime;
+          let isTimedInToday = prev.isTimedInToday;
+          let hasTimedOutToday = Boolean(prev.hasTimedOutToday);
 
-          if (ownTeacher || String(user.role || '').toUpperCase() === 'TEACHER') {
-            dutyStartTime = String(campus.duty_start_time || '');
-            dutyEndTime = String(campus.duty_end_time || '');
-            hasTimedOutToday = Boolean(ownTeacher?.has_timed_out || ownTeacher?.time_out);
-            isTimedInToday = Boolean(
-              !hasTimedOutToday && (ownTeacher?.is_clocked_in || ownTeacher?.time_in)
-            );
+          if (campusRes.status === 'fulfilled' && campusRes.value?.data) {
+            const campus = campusRes.value.data;
+            const ownTeacher = Array.isArray(campus.teacher_list)
+              ? campus.teacher_list.find(
+                  (t) =>
+                    (activeUser.teacher_id && Number(t.teacher_id) === Number(activeUser.teacher_id)) ||
+                    (activeUser.id && Number(t.user_id) === Number(activeUser.id))
+                )
+              : undefined;
+
+            if (ownTeacher || String(activeUser.role || '').toUpperCase() === 'TEACHER') {
+              dutyStartTime = String(campus.duty_start_time || '');
+              dutyEndTime = String(campus.duty_end_time || '');
+              hasTimedOutToday = Boolean(ownTeacher?.has_timed_out || ownTeacher?.time_out);
+              isTimedInToday = Boolean(
+                !hasTimedOutToday && (ownTeacher?.is_clocked_in || ownTeacher?.time_in)
+              );
+            }
+          }
+
+          let periods: MobileAlarmPeriod[] = prev.periods;
+          if (classesRes.status === 'fulfilled' && classesRes.value?.data) {
+            const rawData = classesRes.value.data;
+            const rawList = Array.isArray(rawData)
+              ? rawData
+              : Array.isArray((rawData as { results?: unknown[] }).results)
+                ? (rawData as { results: Array<Record<string, unknown>> }).results
+                : [];
+            periods = rawList
+              .filter((item) => Boolean(item && item.start_time))
+              .map((item) => ({
+                id: Number(item.id || 0),
+                subject_code: String(item.subject_code || ''),
+                subject_name: String(item.subject_title || item.subject_name || item.subject_code || 'Class Period'),
+                section_name: String(item.section_name || ''),
+                room: String(item.room_number || item.room || ''),
+                start_time: String(item.start_time || ''),
+                end_time: String(item.end_time || ''),
+                day_of_week: String(item.day_of_week || 'ALL_WEEKDAYS'),
+              }));
+          }
+
+          alarmSnapshotRef.current = {
+            dutyStartTime,
+            dutyEndTime,
+            isTimedInToday,
+            hasTimedOutToday,
+            periods,
+          };
+        } catch {
+          // Ignore transient network errors while syncing alarm schedule
+        } finally {
+          if (alarmSyncInFlightRef.current === task) {
+            alarmSyncInFlightRef.current = null;
           }
         }
+      })();
 
-        let periods: MobileAlarmPeriod[] = [];
-        if (classesRes.status === 'fulfilled' && classesRes.value?.data) {
-          const rawData = classesRes.value.data;
-          const rawList = Array.isArray(rawData)
-            ? rawData
-            : Array.isArray((rawData as { results?: unknown[] }).results)
-              ? (rawData as { results: Array<Record<string, unknown>> }).results
-              : [];
-          periods = rawList
-            .filter((item) => Boolean(item && item.start_time))
-            .map((item) => ({
-              id: Number(item.id || 0),
-              subject_code: String(item.subject_code || ''),
-              subject_name: String(item.subject_title || item.subject_name || item.subject_code || 'Class Period'),
-              section_name: String(item.section_name || ''),
-              room: String(item.room_number || item.room || ''),
-              start_time: String(item.start_time || ''),
-              end_time: String(item.end_time || ''),
-              day_of_week: String(item.day_of_week || 'ALL_WEEKDAYS'),
-            }));
-        }
-
-        alarmSnapshotRef.current = {
-          dutyStartTime,
-          dutyEndTime,
-          isTimedInToday,
-          hasTimedOutToday,
-          periods,
-        };
-      } catch {
-        // Ignore transient network errors while syncing alarm schedule
-      }
+      alarmSyncInFlightRef.current = task;
+      return task;
     };
 
     const tickEvaluate = async () => {
       if (!active || activeAlarmRef.current || !alarmsEnabledRef.current) return;
-      const due = await evaluateDueMobileAlarm(
-        alarmSnapshotRef.current,
-        getServerNow(),
-        snoozedUntilRef.current
-      );
-      if (due && active && !activeAlarmRef.current) {
-        triggerMobileAlarm(due);
+      try {
+        const due = await evaluateDueMobileAlarm(
+          alarmSnapshotRef.current,
+          getServerNow(),
+          snoozedUntilRef.current
+        );
+        if (due && active && !activeAlarmRef.current) {
+          triggerMobileAlarm(due);
+        }
+      } catch {
+        // Keep alarm scheduler non-fatal even if local storage is busy
       }
     };
 
@@ -541,7 +616,7 @@ export const MainTabNavigator: React.FC = () => {
     const startIntervals = () => {
       stopIntervals();
       syncInterval = setInterval(() => {
-        if (active && appIsActive) void syncAlarmData();
+        if (active && appIsActive) void syncAlarmData(false);
       }, 5 * 60 * 1000);
       tickInterval = setInterval(() => {
         if (active && appIsActive) void tickEvaluate();
@@ -549,7 +624,7 @@ export const MainTabNavigator: React.FC = () => {
     };
 
     if (appIsActive) {
-      void syncAlarmData().then(() => void tickEvaluate());
+      void syncAlarmData(true).then(() => void tickEvaluate());
       startIntervals();
     }
 
@@ -560,7 +635,7 @@ export const MainTabNavigator: React.FC = () => {
       if (nextActive) {
         startIntervals();
         if (becameActive && active) {
-          void syncAlarmData().then(() => void tickEvaluate());
+          void syncAlarmData(false).then(() => void tickEvaluate());
         }
       } else {
         stopIntervals();
@@ -571,7 +646,7 @@ export const MainTabNavigator: React.FC = () => {
       'attendsure:attendance-updated',
       (payload?: { teacherCheckIn?: unknown }) => {
         if (payload?.teacherCheckIn && active) {
-          void syncAlarmData();
+          void syncAlarmData(true);
         }
       }
     );
@@ -583,7 +658,7 @@ export const MainTabNavigator: React.FC = () => {
       appStateSub.remove();
       attUpdateSub.remove();
     };
-  }, [user, alarmsEnabled, triggerMobileAlarm]);
+  }, [userId, alarmsEnabled, triggerMobileAlarm]);
 
   const fetchDTR = useCallback(
     async (silent = false) => {
@@ -791,7 +866,7 @@ export const MainTabNavigator: React.FC = () => {
   );
 
   const openNotificationsSheet = useCallback(() => {
-    void loadNotifications();
+    void loadNotifications(true);
     setIsNotifSheetOpen(true);
   }, [loadNotifications]);
 

@@ -1,12 +1,20 @@
 // AttendSure Mobile - Unified 5-Format Export Utility (.pdf, .xls, .csv, .doc, .json + Print)
 // File: D:\AttendSure\mobile\src\utils\mobileExport.ts
 
-import { Platform, Share } from 'react-native';
-import { apiClient } from '../api/client';
+import { Alert, Platform } from 'react-native';
+import { Buffer } from 'buffer';
+import { apiClient, getValidAccessToken } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { getServerBaseUrl } from '../services/configService';
 import { cleanText } from '../constants/theme';
 import { resolveMediaUrl, showNotice } from './helpers';
+import {
+  isDirectDownloadsAvailable,
+  openDownloadedNativeFile,
+  saveBase64DirectlyToDownloads,
+  shareDownloadedNativeFile,
+  type SavedDownloadResult,
+} from '../../modules/attendsure-downloads';
 
 export type CanonicalExportFormat = 'pdf' | 'xls' | 'csv' | 'doc' | 'json';
 
@@ -82,8 +90,9 @@ const MAX_MOBILE_LOGO_CACHE = 32;
 
 interface CachedMobileExportEntry {
   filename: string;
+  mimeType?: string;
   blob?: Blob;
-  text?: string;
+  base64?: string;
   expiresAt: number;
 }
 
@@ -400,24 +409,172 @@ export interface MobileAuthenticatedExportOptions {
   nativeSummaryBuilder?: (jsonData?: unknown) => string;
 }
 
-const shareNativeSafely = async (title: string, rawText: string): Promise<void> => {
-  const MAX_SHARE_CHARS = 35_000;
-  const text = String(rawText || '').trim();
-  if (!text) {
-    showNotice('Empty Report', 'No records matched the selected filter.');
+const guessMimeFromFilename = (filename: string, fallback = 'application/octet-stream'): string => {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.xlsx')) {
+    return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  }
+  if (lower.endsWith('.xls')) return 'application/vnd.ms-excel';
+  if (lower.endsWith('.csv')) return 'text/csv';
+  if (lower.endsWith('.docx')) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
+  if (lower.endsWith('.doc')) return 'application/msword';
+  if (lower.endsWith('.json')) return 'application/json';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.zip')) return 'application/zip';
+  return fallback.split(';')[0].trim() || 'application/octet-stream';
+};
+
+const showDownloadSavedNotice = (
+  saved: SavedDownloadResult,
+  mimeType: string,
+  extraHint?: string
+): void => {
+  const locationText =
+    Platform.OS === 'android'
+      ? `Saved to your phone's Downloads folder:\n${saved.displayPath}`
+      : `Saved to your Files app:\n${saved.displayPath}`;
+  const fullMessage = extraHint ? `${locationText}\n\n${extraHint}` : locationText;
+
+  Alert.alert('File Downloaded', fullMessage, [
+    { text: 'OK', style: 'cancel' },
+    {
+      text: 'Share',
+      onPress: () => {
+        void shareDownloadedNativeFile(saved.uri, mimeType, saved.filename).catch(() => {});
+      },
+    },
+    {
+      text: 'Open File',
+      onPress: () => {
+        void openDownloadedNativeFile(saved.uri, mimeType)
+          .then((opened) => {
+            if (!opened) {
+              showNotice(
+                'No Viewer Installed',
+                `Your file "${saved.filename}" is saved in ${saved.displayPath}. Install a matching viewer app to open it.`
+              );
+            }
+          })
+          .catch(() => {});
+      },
+    },
+  ]);
+};
+
+/**
+ * Saves real binary file bytes (base64) directly to Android's public Downloads folder
+ * (via MediaStore.Downloads on Android 10–15+) or iOS Files-accessible Documents/Downloads.
+ * Never opens the Android Share Sheet automatically.
+ */
+export const saveBase64FileToPhoneDownloads = async (
+  base64Data: string,
+  filename: string,
+  mimeType: string,
+  extraHint?: string
+): Promise<SavedDownloadResult> => {
+  const cleanMime = guessMimeFromFilename(filename, mimeType);
+
+  if (isDirectDownloadsAvailable()) {
+    const saved = await saveBase64DirectlyToDownloads(base64Data, filename, cleanMime);
+    if (saved) {
+      showDownloadSavedNotice(saved, cleanMime, extraHint);
+      return saved;
+    }
+  }
+
+  // Fallback for Expo Go / development environments where custom local native modules aren't compiled
+  try {
+    const FileSystem = require('expo-file-system') as {
+      File?: new (...uris: unknown[]) => {
+        uri: string;
+        write: (content: string | Uint8Array, options?: { encoding?: string }) => void;
+      };
+      Directory?: new (...uris: unknown[]) => {
+        uri: string;
+        exists: boolean;
+        create: (options?: { intermediates?: boolean }) => void;
+      };
+      Paths?: { document: unknown };
+    };
+    if (FileSystem.File && FileSystem.Directory && FileSystem.Paths?.document) {
+      const downloadsDir = new FileSystem.Directory(FileSystem.Paths.document, 'Downloads');
+      if (!downloadsDir.exists) {
+        downloadsDir.create({ intermediates: true });
+      }
+      const targetFile = new FileSystem.File(downloadsDir, filename);
+      targetFile.write(new Uint8Array(Buffer.from(base64Data, 'base64')));
+      const fallbackResult: SavedDownloadResult = {
+        uri: targetFile.uri,
+        filename,
+        displayPath: `Downloads/${filename}`,
+      };
+      showNotice(
+        'File Downloaded',
+        `${filename}\n\nSaved to AttendSure Downloads (${fallbackResult.displayPath}).`
+      );
+      return fallbackResult;
+    }
+  } catch {
+    // Fall through to descriptive error below
+  }
+
+  throw new Error(
+    'Direct Downloads storage is unavailable in this preview runtime. Install the AttendSure mobile app build to save files directly to your Downloads folder.'
+  );
+};
+
+/**
+ * Downloads a signed `/media/` file (PDF, image, or document) directly to the phone's Downloads folder.
+ */
+export const downloadMobileSignedMediaFile = async (
+  rawUrl: string,
+  fallbackFilename: string,
+  mimeType?: string
+): Promise<void> => {
+  const base = await getServerBaseUrl().catch(() => '');
+  const resolved = resolveMediaUrl(rawUrl, base);
+  if (!resolved) {
+    throw new Error('This file link is invalid or unavailable.');
+  }
+
+  const safeName = fallbackFilename.replace(/[/\\:*?"<>|]/g, '_').trim() || 'AttendSure_File';
+  const expectedMime = guessMimeFromFilename(safeName, mimeType);
+
+  if (Platform.OS === 'web') {
+    const res = await apiClient.get<Blob>(resolved, { responseType: 'blob' });
+    const finalName = parseFilenameFromDisposition(res.headers?.['content-disposition'], safeName);
+    triggerWebBlobDownload(res.data, finalName);
     return;
   }
-  if (text.length <= MAX_SHARE_CHARS) {
-    await Share.share({ title, message: text });
-    return;
+
+  const token = await getValidAccessToken(false).catch(() => null);
+  const res = await apiClient.get<ArrayBuffer>(resolved, {
+    responseType: 'arraybuffer',
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+
+  const finalName = parseFilenameFromDisposition(res.headers?.['content-disposition'], safeName);
+  const finalMime = guessMimeFromFilename(
+    finalName,
+    String(res.headers?.['content-type'] || expectedMime)
+  );
+  const bytes = new Uint8Array(res.data);
+  if (bytes.byteLength === 0) {
+    throw new Error('The downloaded file was empty.');
   }
-  const preview = `${text.slice(0, MAX_SHARE_CHARS)}\n\n... [Truncated for mobile share sheet (${text.length.toLocaleString()} total characters). Download the complete file on AttendSure Web or Desktop.]`;
-  await Share.share({ title, message: preview });
+  const base64 = Buffer.from(bytes).toString('base64');
+  await saveBase64FileToPhoneDownloads(base64, finalName, finalMime);
 };
 
 /**
  * Downloads an authenticated export in one of the 5 canonical formats ONLY:
  * `.pdf`, `.xls`, `.csv`, `.doc`, `.json`.
+ * Saves directly to the browser Downloads (Web) or phone Downloads folder (Android/iOS).
  */
 export const downloadMobileAuthenticatedExport = async (
   opts: MobileAuthenticatedExportOptions
@@ -428,9 +585,12 @@ export const downloadMobileAuthenticatedExport = async (
   const safeBase = sanitizeFilenameBase(opts.baseFilename);
   const fallbackFilename = `${safeBase}${meta.ext}`;
 
+  const reqParams =
+    method === 'GET' ? { ...(opts.params || {}), export_format: opts.format } : opts.params;
+  const reqData =
+    method === 'POST' ? { ...(opts.data || {}), export_format: opts.format } : undefined;
+
   if (Platform.OS === 'web') {
-    const reqParams = method === 'GET' ? { ...(opts.params || {}), export_format: opts.format } : opts.params;
-    const reqData = method === 'POST' ? { ...(opts.data || {}), export_format: opts.format } : undefined;
     const cacheKey = `web:${method}:${opts.endpoint}?${serializeMobileCacheValue(reqParams)}#${serializeMobileCacheValue(reqData)}`;
 
     const cached = mobileExportCache.get(cacheKey);
@@ -457,6 +617,7 @@ export const downloadMobileAuthenticatedExport = async (
         params: reqParams,
         data: reqData,
         responseType: 'blob',
+        timeout: 45_000,
       });
 
       const blob = res.data;
@@ -481,6 +642,7 @@ export const downloadMobileAuthenticatedExport = async (
       );
       const entry: CachedMobileExportEntry = {
         filename: finalName,
+        mimeType: guessMimeFromFilename(finalName, meta.mime),
         blob,
         expiresAt: Date.now() + MOBILE_EXPORT_CACHE_TTL_MS,
       };
@@ -501,104 +663,105 @@ export const downloadMobileAuthenticatedExport = async (
     return;
   }
 
-  // Native iOS / Android: fetch accurate CSV or JSON from the backend with bounded short-TTL cache
-  if (opts.format === 'csv' || opts.format === 'json') {
-    const reqParams = method === 'GET' ? { ...(opts.params || {}), export_format: opts.format } : opts.params;
-    const reqData = method === 'POST' ? { ...(opts.data || {}), export_format: opts.format } : undefined;
-    const cacheKey = `native:${method}:${opts.endpoint}?${serializeMobileCacheValue(reqParams)}#${serializeMobileCacheValue(reqData)}`;
+  // Native Android & iOS: fetch real binary bytes with JWT Authorization and save straight to Downloads
+  const cacheKey = `native:${method}:${opts.endpoint}?${serializeMobileCacheValue(reqParams)}#${serializeMobileCacheValue(reqData)}`;
 
-    const cached = mobileExportCache.get(cacheKey);
-    if (cached && cached.text !== undefined && cached.expiresAt > Date.now()) {
-      mobileExportCache.delete(cacheKey);
-      mobileExportCache.set(cacheKey, cached);
-      await shareNativeSafely(cached.filename, cached.text);
-      return;
-    }
+  const cached = mobileExportCache.get(cacheKey);
+  if (cached && cached.base64 && cached.expiresAt > Date.now()) {
+    mobileExportCache.delete(cacheKey);
+    mobileExportCache.set(cacheKey, cached);
+    await saveBase64FileToPhoneDownloads(
+      cached.base64,
+      cached.filename,
+      cached.mimeType || meta.mime
+    );
+    return;
+  }
 
-    const existing = inflightMobileExports.get(cacheKey);
-    if (existing) {
-      const shared = await existing;
-      if (shared.text !== undefined) {
-        await shareNativeSafely(shared.filename, shared.text);
-      }
-      return;
-    }
-
-    const loader = (async (): Promise<CachedMobileExportEntry> => {
-      const res = await apiClient.request({
-        method,
-        url: opts.endpoint,
-        params: reqParams,
-        data: reqData,
-        responseType: opts.format === 'csv' ? 'text' : 'json',
-      });
-      const text =
-        opts.format === 'csv'
-          ? String(res.data || '')
-          : typeof res.data === 'string'
-            ? res.data
-            : JSON.stringify(res.data, null, 2);
-      const entry: CachedMobileExportEntry = {
-        filename: fallbackFilename,
-        text,
-        expiresAt: Date.now() + MOBILE_EXPORT_CACHE_TTL_MS,
-      };
-      mobileExportCache.set(cacheKey, entry);
-      pruneMobileExportCache();
-      return entry;
-    })();
-
-    inflightMobileExports.set(cacheKey, loader);
-    try {
-      const result = await loader;
-      await shareNativeSafely(result.filename, result.text || '');
-    } finally {
-      inflightMobileExports.delete(cacheKey);
+  const existing = inflightMobileExports.get(cacheKey);
+  if (existing) {
+    const shared = await existing;
+    if (shared.base64) {
+      await saveBase64FileToPhoneDownloads(
+        shared.base64,
+        shared.filename,
+        shared.mimeType || meta.mime
+      );
     }
     return;
   }
 
-  // For binary Office/PDF formats on Native (where expo-file-system is not bundled),
-  // fetch live JSON data so the shared output contains full accurate records, never a stub.
-  let nativeMessage = opts.nativeSummaryBuilder ? opts.nativeSummaryBuilder() : '';
-  if (!nativeMessage) {
-    try {
-      const reqParams = method === 'GET' ? { ...(opts.params || {}), export_format: 'json' } : opts.params;
-      const reqData = method === 'POST' ? { ...(opts.data || {}), export_format: 'json' } : undefined;
-      const res = await apiClient.request({
-        method,
-        url: opts.endpoint,
-        params: reqParams,
-        data: reqData,
-      });
-      nativeMessage = opts.nativeSummaryBuilder
-        ? opts.nativeSummaryBuilder(res.data)
-        : JSON.stringify(res.data, null, 2);
-    } catch {
-      nativeMessage = `${fallbackFilename}\nDownload the formatted ${meta.ext} file on AttendSure Web or Desktop.`;
+  const loader = (async (): Promise<CachedMobileExportEntry> => {
+    const res = await apiClient.request<ArrayBuffer>({
+      method,
+      url: opts.endpoint,
+      params: reqParams,
+      data: reqData,
+      responseType: 'arraybuffer',
+      timeout: 45_000,
+    });
+
+    const rawBytes = new Uint8Array(res.data);
+    const contentType = String(res.headers?.['content-type'] || '').toLowerCase();
+
+    if (opts.format !== 'json' && contentType.includes('application/json')) {
+      const errText = Buffer.from(rawBytes).toString('utf8');
+      let msg = 'The server could not generate this export.';
+      try {
+        const parsed = JSON.parse(errText);
+        msg = parsed.detail || parsed.error || parsed.message || msg;
+      } catch {
+        // use default message
+      }
+      throw new Error(msg);
     }
+
+    if (rawBytes.byteLength === 0) {
+      throw new Error('The server returned an empty file. Please try again.');
+    }
+
+    const finalName = parseFilenameFromDisposition(
+      res.headers?.['content-disposition'],
+      fallbackFilename
+    );
+    const resolvedMime = guessMimeFromFilename(finalName, contentType || meta.mime);
+    const base64 = Buffer.from(rawBytes).toString('base64');
+
+    const entry: CachedMobileExportEntry = {
+      filename: finalName,
+      mimeType: resolvedMime,
+      base64,
+      expiresAt: Date.now() + MOBILE_EXPORT_CACHE_TTL_MS,
+    };
+    mobileExportCache.set(cacheKey, entry);
+    pruneMobileExportCache();
+    return entry;
+  })();
+
+  inflightMobileExports.set(cacheKey, loader);
+  try {
+    const result = await loader;
+    if (!result.base64) {
+      throw new Error('Could not read the downloaded file.');
+    }
+    await saveBase64FileToPhoneDownloads(
+      result.base64,
+      result.filename,
+      result.mimeType || meta.mime
+    );
+  } finally {
+    inflightMobileExports.delete(cacheKey);
   }
-  await shareNativeSafely(
-    fallbackFilename,
-    `${nativeMessage}\n\n[Tip: Download the formatted ${meta.ext.toUpperCase()} file directly on AttendSure Web or Desktop.]`
-  );
 };
 
-// Minimal zero-dependency valid PDF-1.4 writer for client-side mobile exports on Web
-const escapePdfLiteral = (text: string): string =>
-  String(text || '')
-    .replace(/[^\x20-\x7E]/g, ' ')
-    .replace(/\\/g, '\\\\')
-    .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)');
-
-const buildSimplePdfBlob = (
+// Minimal zero-dependency valid PDF-1.4 writer for client-side mobile exports on Web & Native
+const buildSimplePdfText = (
   title: string,
   subtitle: string,
   headers: string[],
   rows: Array<Array<string | number>>,
   school?: MobileSchoolBranding | null
-): Blob => {
+): string => {
   const lines: string[] = [];
   if (school?.school_name) lines.push(String(school.school_name).toUpperCase());
   const office = [school?.region, school?.division].filter(Boolean).join(' | ');
@@ -682,8 +845,15 @@ const buildSimplePdfBlob = (
     pdfChunks.push(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
   }
   pdfChunks.push(`trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
-  return new Blob(pdfChunks, { type: 'application/pdf' });
+  return pdfChunks.join('');
 };
+
+const escapePdfLiteral = (text: string): string =>
+  String(text || '')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)');
 
 const resolveDmosLogos = async (
   school?: MobileSchoolBranding | null
@@ -727,13 +897,18 @@ export const exportMobileStructuredDocument = async (
       opts.headers.map(sanitizeCsvCell).join(','),
       ...opts.rows.map((r) => r.map(sanitizeCsvCell).join(',')),
     ].join('\r\n');
+    const csvPayload = `\uFEFF${csvLines}`;
     if (Platform.OS === 'web') {
       triggerWebBlobDownload(
-        new Blob([`\uFEFF${csvLines}`], { type: 'text/csv;charset=utf-8;' }),
+        new Blob([csvPayload], { type: 'text/csv;charset=utf-8;' }),
         `${safeBase}.csv`
       );
     } else {
-      await shareNativeSafely(`${safeBase}.csv`, csvLines);
+      await saveBase64FileToPhoneDownloads(
+        Buffer.from(csvPayload, 'utf8').toString('base64'),
+        `${safeBase}.csv`,
+        'text/csv'
+      );
     }
     return;
   }
@@ -763,27 +938,27 @@ export const exportMobileStructuredDocument = async (
         `${safeBase}.json`
       );
     } else {
-      await shareNativeSafely(`${safeBase}.json`, jsonText);
+      await saveBase64FileToPhoneDownloads(
+        Buffer.from(jsonText, 'utf8').toString('base64'),
+        `${safeBase}.json`,
+        'application/json'
+      );
     }
     return;
   }
 
-  if (Platform.OS !== 'web') {
-    const lines = [
-      school?.school_name ? `${school.school_name}` : 'AttendSure School Report',
-      opts.title,
-      opts.subtitle || '',
-      '',
-      opts.headers.join(' | '),
-      ...opts.rows.map((r) => r.map((v) => String(v ?? '')).join(' | ')),
-    ].filter((line, idx) => idx < 4 || line !== '');
-    await shareNativeSafely(`${safeBase}.${opts.format === 'print' ? 'txt' : opts.format}`, lines.join('\n'));
-    return;
-  }
-
-  if (opts.format === 'pdf') {
-    const pdfBlob = buildSimplePdfBlob(opts.title, opts.subtitle || '', opts.headers, opts.rows, school);
-    triggerWebBlobDownload(pdfBlob, `${safeBase}.pdf`);
+  if (opts.format === 'pdf' || (opts.format === 'print' && Platform.OS !== 'web')) {
+    const pdfRaw = buildSimplePdfText(opts.title, opts.subtitle || '', opts.headers, opts.rows, school);
+    if (Platform.OS === 'web') {
+      triggerWebBlobDownload(new Blob([pdfRaw], { type: 'application/pdf' }), `${safeBase}.pdf`);
+    } else {
+      await saveBase64FileToPhoneDownloads(
+        Buffer.from(pdfRaw, 'latin1').toString('base64'),
+        `${safeBase}.pdf`,
+        'application/pdf',
+        opts.format === 'print' ? 'Tap "Open File" to view or print this PDF.' : undefined
+      );
+    }
     return;
   }
 
@@ -873,10 +1048,18 @@ export const exportMobileStructuredDocument = async (
   if (opts.format === 'xls') {
     const wsName = escapeHtml(safeBase.replace(/[[\]*?/\\:'"]/g, '').slice(0, 31) || 'Report');
     const xlsDoc = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8" /><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>${wsName}</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--><style>body{font-family:Calibri,Arial,sans-serif;font-size:10pt;color:#000000;background:#ffffff;}table{border-collapse:collapse;}</style></head><body>${body}</body></html>`;
-    triggerWebBlobDownload(
-      new Blob([xlsDoc], { type: 'application/vnd.ms-excel;charset=utf-8;' }),
-      `${safeBase}.xls`
-    );
+    if (Platform.OS === 'web') {
+      triggerWebBlobDownload(
+        new Blob([xlsDoc], { type: 'application/vnd.ms-excel;charset=utf-8;' }),
+        `${safeBase}.xls`
+      );
+    } else {
+      await saveBase64FileToPhoneDownloads(
+        Buffer.from(xlsDoc, 'utf8').toString('base64'),
+        `${safeBase}.xls`,
+        'application/vnd.ms-excel'
+      );
+    }
     return;
   }
 
@@ -885,8 +1068,16 @@ export const exportMobileStructuredDocument = async (
       ? 'size: 210mm 297mm; margin: 14mm;'
       : 'size: 297mm 210mm; mso-page-orientation: landscape; margin: 12mm;';
   const wordDoc = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8" /><title>${escapeHtml(opts.title)}</title><!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]--><style>@page Section1 { ${pageDecl} } div.Section1 { page: Section1; } body{font-family:Arial,Helvetica,sans-serif;font-size:9pt;color:#000000;background:#ffffff;}table{border-collapse:collapse;width:100%;}</style></head><body><div class="Section1">${body}</div></body></html>`;
-  triggerWebBlobDownload(
-    new Blob([wordDoc], { type: 'application/msword;charset=utf-8;' }),
-    `${safeBase}.doc`
-  );
+  if (Platform.OS === 'web') {
+    triggerWebBlobDownload(
+      new Blob([wordDoc], { type: 'application/msword;charset=utf-8;' }),
+      `${safeBase}.doc`
+    );
+  } else {
+    await saveBase64FileToPhoneDownloads(
+      Buffer.from(wordDoc, 'utf8').toString('base64'),
+      `${safeBase}.doc`,
+      'application/msword'
+    );
+  }
 };

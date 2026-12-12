@@ -304,7 +304,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', backgroundColor: tokens.bgCanvas, padding: 'clamp(12px, 2vw, 20px)' }}>
+    <div style={{ minHeight: '100%', backgroundColor: tokens.bgCanvas, padding: 'clamp(12px, 2vw, 20px)' }}>
       <div style={{ maxWidth: 1380, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ ...ui.card, padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -390,14 +390,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span style={ui.badge(tokens.primaryLight, brand.primary)}><TrendingUp size={12} /> Today</span>
               </div>
               {data.hourly_scans.some((h) => h.count > 0) ? (
-                <div style={{ height: 150, display: 'flex', alignItems: 'flex-end', gap: 8 }}>
-                  {data.hourly_scans.map((item, idx) => (
-                    <div key={idx} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end' }}>
-                      <span style={{ fontSize: fonts.size.xs, fontWeight: 700, color: tokens.textMuted }}>{item.count || ''}</span>
-                      <div style={{ width: '100%', maxWidth: 26, height: `${item.height}%`, backgroundColor: item.is_peak ? brand.primary : brand.secondary, borderRadius: '4px 4px 0 0' }} />
-                      <span style={{ fontSize: fonts.size.xs, color: tokens.textMuted, marginTop: 4 }}>{item.hour}</span>
-                    </div>
-                  ))}
+                <div className="as-scroll-x" style={{ overflowX: 'auto', paddingBottom: 4 }}>
+                  <div style={{ height: 150, minWidth: Math.max(260, data.hourly_scans.length * 40), display: 'flex', alignItems: 'flex-end', gap: 8 }}>
+                    {data.hourly_scans.map((item, idx) => (
+                      <div key={idx} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end' }}>
+                        <span style={{ fontSize: fonts.size.xs, fontWeight: 700, color: tokens.textMuted }}>{item.count || ''}</span>
+                        <div style={{ width: '100%', maxWidth: 26, height: `${item.height}%`, backgroundColor: item.is_peak ? brand.primary : brand.secondary, borderRadius: '4px 4px 0 0' }} />
+                        <span style={{ fontSize: fonts.size.xs, color: tokens.textMuted, marginTop: 4 }}>{item.hour}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 <div style={{ padding: 24, textAlign: 'center', color: tokens.textMuted, fontSize: fonts.size.sm }}>

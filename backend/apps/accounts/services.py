@@ -146,6 +146,27 @@ def _blacklist_user_refresh_tokens(user) -> None:
     revoke_user_access_tokens(user.id)
 
 
+def _blacklist_user_mobile_refresh_tokens(user) -> None:
+    """
+    Invalidates ONLY prior mobile-app refresh tokens for this user while preserving
+    active classroom laptop / Web Portal sessions.
+    """
+    if not user or not getattr(user, "id", None):
+        return
+    import jwt as pyjwt
+
+    to_blacklist: list[BlacklistedToken] = []
+    for ot in OutstandingToken.objects.filter(user=user).only("id", "token"):
+        try:
+            claims = pyjwt.decode(ot.token, options={"verify_signature": False})
+        except Exception:
+            continue
+        if claims.get("session_kind") == "mobile":
+            to_blacklist.append(BlacklistedToken(token=ot))
+    if to_blacklist:
+        BlacklistedToken.objects.bulk_create(to_blacklist, ignore_conflicts=True)
+
+
 def _enforce_mobile_login_device_binding(
     *,
     user,
@@ -413,11 +434,16 @@ def authenticate_with_identifier(
             device_model=device_model,
             request=request,
         )
-        # Invalidate prior refresh tokens so only the active bound phone holds a live mobile refresh token
-        _blacklist_user_refresh_tokens(authenticated_user)
+        # Rotate only prior mobile-app refresh tokens so classroom laptop Web sessions stay active
+        _blacklist_user_mobile_refresh_tokens(authenticated_user)
 
     refresh = RefreshToken.for_user(authenticated_user)
+    refresh["session_kind"] = "mobile" if is_mobile_signin else "web"
     access_token = refresh.access_token
+    access_token["session_kind"] = "mobile" if is_mobile_signin else "web"
+    # Persist updated claim inside OutstandingToken so future mobile rotations identify it cleanly
+    if is_mobile_signin:
+        OutstandingToken.objects.filter(jti=refresh["jti"]).update(token=str(refresh))
     allow_fresh_access_token_jti(authenticated_user.id, access_token)
     user_payload = build_user_session_payload(user=authenticated_user, request=request)
     return {

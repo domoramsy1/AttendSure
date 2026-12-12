@@ -502,12 +502,16 @@ class FullSystemCrudAndFeaturesTestSuite(APITestCase):
 
         priv_key, pub_hex, key_id = generate_ed25519_keypair()
         ts_in = int(time_module.time() * 1000)
+        from common.device_crypto import issue_checkin_challenge_nonce
+
+        nonce_in = issue_checkin_challenge_nonce(self.teacher_user.teacher_profile.id)
         sig_in = sign_checkin_payload_ed25519(
             private_key=priv_key,
             user_id=self.teacher_user.id,
             device_id="DEV-ORIG-001",
             timestamp_ms=ts_in,
             action="TIME_IN",
+            nonce=nonce_in,
         )
         self.client.force_authenticate(user=self.teacher_user)
         chk_in = self.client.post(
@@ -523,6 +527,7 @@ class FullSystemCrudAndFeaturesTestSuite(APITestCase):
                 "biometric_public_key": pub_hex,
                 "biometric_key_algorithm": "ED25519",
                 "biometric_signature": sig_in,
+                "biometric_nonce": nonce_in,
                 "biometric_timestamp_ms": ts_in,
                 "device_id": "DEV-ORIG-001",
             },
@@ -532,12 +537,14 @@ class FullSystemCrudAndFeaturesTestSuite(APITestCase):
         self.assertTrue(chk_in.data["is_inside"])
 
         ts_out = int(time_module.time() * 1000) + 1
+        nonce_out = issue_checkin_challenge_nonce(self.teacher_user.teacher_profile.id)
         sig_out = sign_checkin_payload_ed25519(
             private_key=priv_key,
             user_id=self.teacher_user.id,
             device_id="DEV-ORIG-001",
             timestamp_ms=ts_out,
             action="TIME_OUT",
+            nonce=nonce_out,
         )
         chk_out = self.client.post(
             "/api/v1/campus/check-in/",
@@ -552,6 +559,7 @@ class FullSystemCrudAndFeaturesTestSuite(APITestCase):
                 "biometric_public_key": pub_hex,
                 "biometric_key_algorithm": "ED25519",
                 "biometric_signature": sig_out,
+                "biometric_nonce": nonce_out,
                 "biometric_timestamp_ms": ts_out,
                 "device_id": "DEV-ORIG-001",
             },

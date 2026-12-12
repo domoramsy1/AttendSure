@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useThemeMode } from '../../context/ThemeContext';
 import type { ThemePalette } from '../../constants/theme';
 import type { PhoneLockCapability } from '../../services/biometricService';
+import BackgroundTrackingSetupCard from '../common/BackgroundTrackingSetupCard';
 
 export type CheckInAction = 'TIME_IN' | 'TIME_OUT';
 export type CheckInStep = 'IDLE' | 'BIOMETRIC' | 'GPS' | 'SAVING' | 'DONE';
@@ -347,6 +348,8 @@ export const TeacherCheckInMode: React.FC<TeacherCheckInModeProps> = ({
           </TouchableOpacity>
         ) : null}
       </View>
+
+      <BackgroundTrackingSetupCard />
     </ScrollView>
   );
 };

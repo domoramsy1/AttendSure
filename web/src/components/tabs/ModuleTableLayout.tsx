@@ -85,8 +85,8 @@ export function ModuleTableLayout<T>({
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', maxWidth: '100%' }}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: '1 1 200px', maxWidth: 280 }}>
             <Search
               size={15}
               color={tokens.textMuted}
@@ -103,7 +103,8 @@ export function ModuleTableLayout<T>({
                 border: `1px solid ${tokens.borderInput}`,
                 fontSize: '0.82rem',
                 outline: 'none',
-                minWidth: 220,
+                width: '100%',
+                minWidth: 0,
                 color: tokens.textPrimary,
                 backgroundColor: tokens.bgInput,
               }}
@@ -207,8 +208,8 @@ export function ModuleTableLayout<T>({
             No matching records found.
           </div>
         ) : (
-          <div style={{ overflowX: 'auto', width: '100%' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.84rem' }}>
+          <div className="as-scroll-x" style={{ overflowX: 'auto', width: '100%' }}>
+            <table className="as-mobile-cards" style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.84rem' }}>
               <thead>
                 <tr
                   style={{
@@ -248,6 +249,7 @@ export function ModuleTableLayout<T>({
                       {columns.map((col, cIdx) => (
                         <td
                           key={cIdx}
+                          data-label={col.header}
                           style={{
                             padding: '12px 16px',
                             textAlign: col.align || 'left',

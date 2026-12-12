@@ -9,6 +9,9 @@ from django.utils import timezone
 
 from apps.accounts.models import Department, TeacherProfile
 from apps.accounts.selectors import (
+    get_adviser_section_ids,
+    get_dept_head_section_ids,
+    get_dept_head_teacher_ids,
     get_teacher_section_ids,
     resolve_teacher_for_user,
 )
@@ -20,7 +23,13 @@ from apps.students.models import ACTIVE_ENROLLMENT_STATUSES, Enrollment
 from common.cache_utils import get_cache_version, get_or_compute_cached, request_cache_host
 from common.exceptions import AppError
 from common.media import build_media_url
-from common.permissions import ALLOWED_ROLES, get_user_role, is_school_leader
+from common.permissions import (
+    ALLOWED_ROLES,
+    get_user_role,
+    is_admin_or_principal,
+    is_department_head,
+    is_school_leader,
+)
 from common.time_utils import (
     format_datetime_12h,
     format_time_range_12h,
@@ -31,6 +40,25 @@ SARDO_RISK_LABELS = {
     "CRITICAL_SARDO": "Critical SARDO",
     "EARLY_WARNING": "Early Warning",
 }
+
+
+def compute_sardo_score_and_tier(
+    *,
+    absences: int,
+    cutting: int,
+    lates: int,
+    morning_lates: int,
+) -> tuple[int, str | None, bool]:
+    """
+    Single source of truth for the 30-day DepEd SARDO early-warning formula.
+    Returns (score, risk_tier_or_None, is_critical).
+    """
+    score = min(100, (absences * 15) + (cutting * 20) + (lates * 5) + (morning_lates * 3))
+    if score < 20:
+        return score, None, False
+    is_crit = absences >= 5 or cutting >= 3 or score >= 60
+    tier = "CRITICAL_SARDO" if is_crit else "EARLY_WARNING"
+    return score, tier, is_crit
 
 LOAFING_INCIDENT_TYPE_LABELS = {
     "TEACHER_OUTSIDE_GEOFENCE": "Teacher Outside School Boundary",
@@ -60,12 +88,14 @@ def _resolve_prepared_by_signatory(user) -> tuple[str, str]:
 
 
 def _require_report_download_scope(
-    user, *, report_label: str
+    user, *, report_label: str, adviser_only: bool = False
 ) -> tuple[bool, TeacherProfile | None, set[int] | None]:
     """
     Enforce AttendSure's 5-role staff rules for SARDO and Loafing PDF downloads:
-    - System Administrator, School Principal, Department Head -> school-wide access.
-    - Classroom Teacher / Adviser (can_handle_classes=True) -> scoped to advised/assigned class lists.
+    - System Administrator, School Principal -> school-wide access.
+    - Department Head -> strictly scoped to their own department's teachers and sections.
+    - Classroom Teacher / Adviser (can_handle_classes=True) -> advised sections only when adviser_only=True
+      (e.g. SARDO Risk List), otherwise advised/assigned class lists.
     - Non-Teaching Staff (can_handle_classes=False) or unauthorized profile -> HTTP 403.
     """
     if not user or not getattr(user, "is_authenticated", False):
@@ -75,10 +105,13 @@ def _require_report_download_scope(
     if profile and profile.role and str(profile.role).upper() not in ALLOWED_ROLES and not user.is_superuser:
         raise AppError("FORBIDDEN", f"Your role does not have permission to download the {report_label}.", 403)
 
-    if is_school_leader(user):
+    if is_admin_or_principal(user):
         return True, resolve_teacher_for_user(user), None
 
     teacher = resolve_teacher_for_user(user)
+    if is_department_head(user):
+        return False, teacher, (get_dept_head_section_ids(teacher) if teacher else set())
+
     if not teacher or not teacher.can_handle_classes:
         raise AppError(
             "FORBIDDEN",
@@ -86,7 +119,10 @@ def _require_report_download_scope(
             403,
         )
 
-    return False, teacher, get_teacher_section_ids(teacher)
+    section_ids = (
+        get_adviser_section_ids(teacher) if adviser_only else get_teacher_section_ids(teacher)
+    )
+    return False, teacher, section_ids
 
 
 def _compute_sardo_risk_rows(
@@ -150,14 +186,14 @@ def _compute_sardo_risk_rows(
         lates = row.get("lates", 0)
         m_lates = morning_lates.get(enr.id, 0)
 
-        score = min(
-            100, (absences * 15) + (cutting * 20) + (lates * 5) + (m_lates * 3)
+        score, tier, is_crit = compute_sardo_score_and_tier(
+            absences=absences,
+            cutting=cutting,
+            lates=lates,
+            morning_lates=m_lates,
         )
-        if score < 20:
+        if tier is None:
             continue
-
-        is_crit = absences >= 5 or cutting >= 3 or score >= 60
-        tier = "CRITICAL_SARDO" if is_crit else "EARLY_WARNING"
         if clean_risk != "ALL" and tier != clean_risk:
             continue
 
@@ -220,8 +256,37 @@ def get_dropout_risk_report(
     *, user, section_id: int | None = None, request=None
 ) -> dict:
     today = timezone.localdate()
-    leader = is_school_leader(user)
-    scope_key = "leader" if leader else f"u{getattr(user, 'id', 0)}"
+    exec_leader = is_admin_or_principal(user)
+    dept_head = is_department_head(user)
+    allowed_sec_ids: set[int] | None = None
+    if not exec_leader:
+        teacher = resolve_teacher_for_user(user)
+        if dept_head:
+            allowed_sec_ids = get_dept_head_section_ids(teacher) if teacher else set()
+        elif teacher and teacher.can_handle_classes:
+            allowed_sec_ids = get_adviser_section_ids(teacher)
+        else:
+            if section_id is not None:
+                raise AppError(
+                    "FORBIDDEN",
+                    "You do not have access to view the 30-Day SARDO Risk List for this section.",
+                    403,
+                )
+            return {
+                "window_days": 30,
+                "total_evaluated": 0,
+                "critical_sardo_count": 0,
+                "early_warning_count": 0,
+                "at_risk_students": [],
+            }
+        if section_id is not None and section_id not in allowed_sec_ids:
+            raise AppError(
+                "FORBIDDEN",
+                "You can only view the 30-Day SARDO Risk List for your own advisory section.",
+                403,
+            )
+
+    scope_key = "leader" if exec_leader else f"u{getattr(user, 'id', 0)}"
     host_key = request_cache_host(request)
     cache_key = (
         f"reports:dropout_risk:va{get_cache_version('attendance')}"
@@ -247,17 +312,8 @@ def get_dropout_risk_report(
         if active_sy and section_id is None:
             qs = qs.filter(section__school_year=active_sy)
 
-        if not leader:
-            teacher = resolve_teacher_for_user(user)
-            if not teacher or not teacher.can_handle_classes:
-                return {
-                    "window_days": 30,
-                    "total_evaluated": 0,
-                    "critical_sardo_count": 0,
-                    "early_warning_count": 0,
-                    "at_risk_students": [],
-                }
-            qs = qs.filter(section_id__in=get_teacher_section_ids(teacher))
+        if allowed_sec_ids is not None:
+            qs = qs.filter(section_id__in=allowed_sec_ids)
         if section_id:
             qs = qs.filter(section_id=section_id)
 
@@ -289,13 +345,13 @@ def get_sardo_risk_pdf_payload(
 ) -> dict:
     """Build complete, role-scoped 30-Day SARDO Risk List dataset for PDF export."""
     is_leader, _teacher, allowed_section_ids = _require_report_download_scope(
-        user, report_label="30-Day SARDO Risk List"
+        user, report_label="30-Day SARDO Risk List", adviser_only=True
     )
 
     if not is_leader and section_id is not None and section_id not in (allowed_section_ids or set()):
         raise AppError(
             "FORBIDDEN",
-            "You can only download the 30-Day SARDO Risk List for sections you advise or teach.",
+            "You can only download the 30-Day SARDO Risk List for your own advisory section.",
             403,
         )
 
@@ -570,11 +626,19 @@ def _compute_loafing_incident_pdf_payload(
     ).order_by("-detected_at", "-id")
 
     if not is_leader:
-        qs = qs.filter(
-            Q(teacher=teacher)
-            | Q(enrollment__section_id__in=allowed_section_ids or set())
-            | Q(class_period__section_id__in=allowed_section_ids or set())
-        ).distinct()
+        if is_department_head(user) and teacher:
+            dept_teacher_ids = get_dept_head_teacher_ids(teacher)
+            qs = qs.filter(
+                Q(teacher_id__in=dept_teacher_ids)
+                | Q(enrollment__section_id__in=allowed_section_ids or set())
+                | Q(class_period__section_id__in=allowed_section_ids or set())
+            ).distinct()
+        else:
+            qs = qs.filter(
+                Q(teacher=teacher)
+                | Q(enrollment__section_id__in=allowed_section_ids or set())
+                | Q(class_period__section_id__in=allowed_section_ids or set())
+            ).distinct()
 
     if date_from is not None:
         from_start, _ = local_day_bounds(date_from)

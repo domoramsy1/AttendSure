@@ -572,6 +572,9 @@ class GeofencingAndLoafingEngineTests(APITestCase):
     def test_teacher_outside_geofence_creates_alert_and_returning_auto_resolves(self):
         self.client.force_authenticate(user=self.teacher_user)
         priv, pub_hex, key_id = generate_ed25519_keypair()
+        from common.device_crypto import issue_checkin_challenge_nonce
+
+        nonce_in = issue_checkin_challenge_nonce(self.teacher.id)
         ts_ms = int(time_module.time() * 1000)
         sig = sign_checkin_payload_ed25519(
             private_key=priv,
@@ -579,6 +582,7 @@ class GeofencingAndLoafingEngineTests(APITestCase):
             device_id="GEO-PHONE-1",
             timestamp_ms=ts_ms,
             action="TIME_IN",
+            nonce=nonce_in,
         )
 
         # 1. Check in inside campus
@@ -595,6 +599,7 @@ class GeofencingAndLoafingEngineTests(APITestCase):
                 "biometric_public_key": pub_hex,
                 "biometric_key_algorithm": "ED25519",
                 "biometric_signature": sig,
+                "biometric_nonce": nonce_in,
                 "biometric_timestamp_ms": ts_ms,
                 "device_id": "GEO-PHONE-1",
             },
@@ -866,6 +871,7 @@ class GeofencingAndLoafingEngineTests(APITestCase):
         )
 
         self.client.force_authenticate(user=self.principal_user)
+        # Section-scoped past-date audit detects cutting for that section without pulling unrelated teacher passes
         audit = self.client.post(
             "/api/v1/attendance/loafing-audit/",
             {"date": str(audit_day), "section_id": self.section.id},
@@ -873,7 +879,7 @@ class GeofencingAndLoafingEngineTests(APITestCase):
         )
         self.assertEqual(audit.status_code, 200)
         self.assertEqual(audit.data["created_cutting_incidents"], 1)
-        self.assertEqual(audit.data["created_expired_pass_incidents"], 1)
+        self.assertEqual(audit.data["created_expired_pass_incidents"], 0)
         self.assertTrue(
             LoafingIncident.objects.filter(
                 incident_type="STUDENT_CUTTING_CLASS",
@@ -881,6 +887,11 @@ class GeofencingAndLoafingEngineTests(APITestCase):
                 class_period=self.period2,
             ).exists()
         )
+
+        # School-wide live audit detects today's overdue teacher exit pass cleanly
+        live_audit = self.client.post("/api/v1/attendance/loafing-audit/", {}, format="json")
+        self.assertEqual(live_audit.status_code, 200)
+        self.assertEqual(live_audit.data["created_expired_pass_incidents"], 1)
         self.assertTrue(
             LoafingIncident.objects.filter(
                 incident_type="EXPIRED_EXIT_PASS",
@@ -945,12 +956,16 @@ class GeofencingAndLoafingEngineTests(APITestCase):
 
         # 2. First check-in enrolls asymmetric public key + key_id
         now_ms = int(time_module.time() * 1000)
+        from common.device_crypto import issue_checkin_challenge_nonce
+
+        nonce_1 = issue_checkin_challenge_nonce(self.teacher.id)
         sig_in = sign_checkin_payload_ed25519(
             private_key=priv_a,
             user_id=self.teacher_user.id,
             device_id="GEO-PHONE-1",
             timestamp_ms=now_ms,
             action="TIME_IN",
+            nonce=nonce_1,
         )
         first_in = self.client.post(
             "/api/v1/campus/check-in/",
@@ -964,6 +979,7 @@ class GeofencingAndLoafingEngineTests(APITestCase):
                 "biometric_public_key": pub_a,
                 "biometric_key_algorithm": "ED25519",
                 "biometric_signature": sig_in,
+                "biometric_nonce": nonce_1,
                 "biometric_timestamp_ms": now_ms,
                 "device_id": "GEO-PHONE-1",
             },
@@ -980,12 +996,14 @@ class GeofencingAndLoafingEngineTests(APITestCase):
 
         # 3. Matching key succeeds on TIME_OUT
         ts_out = int(time_module.time() * 1000) + 1
+        nonce_2 = issue_checkin_challenge_nonce(self.teacher.id)
         sig_out = sign_checkin_payload_ed25519(
             private_key=priv_a,
             user_id=self.teacher_user.id,
             device_id="GEO-PHONE-1",
             timestamp_ms=ts_out,
             action="TIME_OUT",
+            nonce=nonce_2,
         )
         out_ok = self.client.post(
             "/api/v1/campus/check-in/",
@@ -999,6 +1017,7 @@ class GeofencingAndLoafingEngineTests(APITestCase):
                 "biometric_public_key": pub_a,
                 "biometric_key_algorithm": "ED25519",
                 "biometric_signature": sig_out,
+                "biometric_nonce": nonce_2,
                 "biometric_timestamp_ms": ts_out,
                 "device_id": "GEO-PHONE-1",
             },
@@ -1009,12 +1028,14 @@ class GeofencingAndLoafingEngineTests(APITestCase):
 
         # 4. Mismatched biometric_key_id returns 403 BIOMETRIC_MISMATCH + AuditLog
         ts_bad = int(time_module.time() * 1000) + 2
+        nonce_3 = issue_checkin_challenge_nonce(self.teacher.id)
         sig_bad = sign_checkin_payload_ed25519(
             private_key=priv_b,
             user_id=self.teacher_user.id,
             device_id="GEO-PHONE-1",
             timestamp_ms=ts_bad,
             action="TIME_IN",
+            nonce=nonce_3,
         )
         mismatch = self.client.post(
             "/api/v1/campus/check-in/",
@@ -1028,6 +1049,7 @@ class GeofencingAndLoafingEngineTests(APITestCase):
                 "biometric_public_key": pub_b,
                 "biometric_key_algorithm": "ED25519",
                 "biometric_signature": sig_bad,
+                "biometric_nonce": nonce_3,
                 "biometric_timestamp_ms": ts_bad,
                 "device_id": "GEO-PHONE-1",
             },
@@ -1049,12 +1071,14 @@ class GeofencingAndLoafingEngineTests(APITestCase):
         # 6. Teacher pairs replacement phone & new asymmetric biometric key cleanly
         self.client.force_authenticate(user=self.teacher_user)
         ts_rebind = int(time_module.time() * 1000) + 3
+        nonce_4 = issue_checkin_challenge_nonce(self.teacher.id)
         sig_rebind = sign_checkin_payload_ed25519(
             private_key=priv_b,
             user_id=self.teacher_user.id,
             device_id="GEO-PHONE-NEW-2",
             timestamp_ms=ts_rebind,
             action="TIME_IN",
+            nonce=nonce_4,
         )
         rebind = self.client.post(
             "/api/v1/campus/check-in/",
@@ -1068,6 +1092,7 @@ class GeofencingAndLoafingEngineTests(APITestCase):
                 "biometric_public_key": pub_b,
                 "biometric_key_algorithm": "ED25519",
                 "biometric_signature": sig_rebind,
+                "biometric_nonce": nonce_4,
                 "biometric_timestamp_ms": ts_rebind,
                 "device_id": "GEO-PHONE-NEW-2",
             },

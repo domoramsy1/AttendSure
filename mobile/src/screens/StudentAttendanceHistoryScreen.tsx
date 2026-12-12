@@ -543,10 +543,11 @@ export const StudentAttendanceHistoryScreen: React.FC = () => {
       />
 
       <View style={[ui.card, { marginBottom: 0 }]}>
-        <View style={ui.rowBetween}>
+        <View style={{ gap: 8 }}>
           <Text style={ui.label}>EXPORT OR PRINT CLASS HISTORY</Text>
           <MobileExportBar
             compact
+            fullWidth
             onPrint={() => void handleExportList('print')}
             onExport={(fmt) => void handleExportList(fmt)}
             loadingFormat={exportingFormat}

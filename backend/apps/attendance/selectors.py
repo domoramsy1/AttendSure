@@ -6,6 +6,12 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from apps.accounts.selectors import (
+    get_adviser_section_ids,
+    get_dept_head_period_ids,
+    get_dept_head_section_ids,
+    get_dept_head_teacher_ids,
+    get_scoped_period_ids_for_user,
+    get_scoped_section_ids_for_user,
     get_teacher_enrollment_ids,
     get_teacher_section_ids,
     resolve_teacher_for_user,
@@ -14,8 +20,9 @@ from apps.school.models import ClassPeriod, SchoolHoliday, SchoolYear, Section, 
 from apps.school.selectors import format_section_label
 from apps.students.models import ACTIVE_ENROLLMENT_STATUSES, Enrollment
 from common.cache_utils import get_cache_version, get_or_compute_cached, request_cache_host
+from common.exceptions import AppError
 from common.media import build_media_url
-from common.permissions import is_school_leader
+from common.permissions import is_admin_or_principal, is_department_head, is_school_leader
 from common.qr_signer import sign_student_qr
 from common.time_utils import format_time_12h, format_time_range_12h, local_day_bounds
 from .models import ClassAttendance, DailyAttendance, ExitPass
@@ -82,11 +89,13 @@ def _compute_assigned_classes_with_class_lists(
 ) -> list[dict]:
     teacher = resolve_teacher_for_user(user)
     leader = is_school_leader(user)
+    exec_leader = is_admin_or_principal(user)
+    dept_head = is_department_head(user)
     today = timezone.localdate()
 
     if not leader and (not teacher or not teacher.can_handle_classes):
         return []
-    view_all = bool(view_all and leader)
+    view_all = bool(view_all and leader and not mine_only)
 
     periods_qs = ClassPeriod.objects.none()
     extra_sections_qs = Section.objects.none()
@@ -94,28 +103,33 @@ def _compute_assigned_classes_with_class_lists(
     sy_period_filter = {"section__school_year": active_sy} if active_sy else {}
     sy_section_filter = {"school_year": active_sy} if active_sy else {}
 
-    if teacher and not view_all:
-        own_periods = ClassPeriod.objects.filter(
-            Q(teacher=teacher) | Q(section__adviser=teacher),
-            is_active=True,
-            section__is_active=True,
-            **sy_period_filter,
-        ).distinct()
-        own_advisory = Section.objects.filter(adviser=teacher, is_active=True, **sy_section_filter)
-
-        if own_periods.exists() or own_advisory.exists():
-            periods_qs = own_periods
-            extra_sections_qs = own_advisory
-        elif leader and not mine_only:
+    if view_all:
+        if exec_leader:
             periods_qs = ClassPeriod.objects.filter(
                 is_active=True, section__is_active=True, **sy_period_filter
             )
             extra_sections_qs = Section.objects.filter(is_active=True, **sy_section_filter)
-    elif leader and not mine_only:
+        elif dept_head and teacher:
+            dept_p_ids = get_dept_head_period_ids(teacher)
+            dept_s_ids = get_dept_head_section_ids(teacher)
+            periods_qs = ClassPeriod.objects.filter(
+                id__in=dept_p_ids, is_active=True, section__is_active=True, **sy_period_filter
+            )
+            extra_sections_qs = Section.objects.filter(
+                id__in=dept_s_ids, is_active=True, **sy_section_filter
+            )
+    elif teacher:
+        # Personal workspace default: strictly the logged-in teacher's own assigned class periods
+        # plus any advised homeroom section that does not yet have a period assigned to them.
         periods_qs = ClassPeriod.objects.filter(
-            is_active=True, section__is_active=True, **sy_period_filter
+            teacher=teacher,
+            is_active=True,
+            section__is_active=True,
+            **sy_period_filter,
+        ).distinct()
+        extra_sections_qs = Section.objects.filter(
+            adviser=teacher, is_active=True, **sy_section_filter
         )
-        extra_sections_qs = Section.objects.filter(is_active=True, **sy_section_filter)
 
     periods = list(
         periods_qs.select_related(
@@ -334,10 +348,13 @@ def get_section_class_list(*, user, section_id: int | None = None, request=None)
     if not section_id:
         return get_assigned_classes_with_class_lists(user=user, request=request)
 
-    if not is_school_leader(user):
-        teacher = resolve_teacher_for_user(user)
-        if not teacher or not teacher.can_handle_classes or section_id not in get_teacher_section_ids(teacher):
-            return []
+    scoped_sec_ids = get_scoped_section_ids_for_user(user)
+    if scoped_sec_ids is not None and section_id not in scoped_sec_ids:
+        raise AppError(
+            "FORBIDDEN",
+            "You do not have access to view the class list for this section.",
+            403,
+        )
 
     today = timezone.localdate()
     enrollments = list(
@@ -366,7 +383,50 @@ def get_section_class_list(*, user, section_id: int | None = None, request=None)
     )
 
 
-def get_adviser_matrix(*, user, section_id: int | None = None, target_date=None, request=None) -> dict:
+def get_adviser_matrix(
+    *,
+    user,
+    section_id: int | None = None,
+    target_date=None,
+    view_all: bool = False,
+    request=None,
+) -> dict:
+    today = timezone.localdate()
+    active_date = target_date or today
+    ver_att = get_cache_version("attendance")
+    ver_school = get_cache_version("school")
+    ver_campus = get_cache_version("campus")
+    host_key = request_cache_host(request)
+    leader = is_school_leader(user)
+    # Include the 1-minute bucket only for today so live class-window status transitions refresh promptly.
+    minute_bucket = (
+        int(timezone.now().timestamp() // 60) if active_date == today else 0
+    )
+    cache_key = (
+        f"att:matrix:a{ver_att}:s{ver_school}:c{ver_campus}:u{getattr(user, 'id', 0)}"
+        f":l{int(leader)}:all{int(bool(view_all))}:sec{section_id or 0}:d{active_date}:m{minute_bucket}:{host_key}"
+    )
+    return get_or_compute_cached(
+        cache_key,
+        lambda: _compute_adviser_matrix(
+            user=user,
+            section_id=section_id,
+            target_date=target_date,
+            view_all=view_all,
+            request=request,
+        ),
+        timeout=10,
+    )
+
+
+def _compute_adviser_matrix(
+    *,
+    user,
+    section_id: int | None = None,
+    target_date=None,
+    view_all: bool = False,
+    request=None,
+) -> dict:
     today = timezone.localdate()
     active_date = target_date or today
     active_weekday = active_date.isoweekday()
@@ -375,7 +435,9 @@ def get_adviser_matrix(*, user, section_id: int | None = None, target_date=None,
     is_future_date = active_date > today
     is_holiday = SchoolHoliday.objects.filter(holiday_date=active_date).exists()
     teacher = resolve_teacher_for_user(user)
-    leader = is_school_leader(user)
+    exec_leader = is_admin_or_principal(user)
+    dept_head = is_department_head(user)
+    leader = exec_leader or dept_head
 
     active_sy = SchoolYear.objects.filter(is_active=True).first()
     sy_section_filter = {"school_year": active_sy} if active_sy else {}
@@ -389,22 +451,47 @@ def get_adviser_matrix(*, user, section_id: int | None = None, target_date=None,
         else set()
     )
 
-    if leader:
-        sections_qs = (
+    if exec_leader:
+        oversight_qs = (
             Section.objects.filter(is_active=True, **sy_section_filter)
             .select_related("grade_level")
             .order_by("grade_level__level_number", "name")
         )
+    elif dept_head and teacher:
+        dept_sec_ids = get_dept_head_section_ids(teacher)
+        oversight_qs = (
+            Section.objects.filter(id__in=dept_sec_ids, is_active=True, **sy_section_filter)
+            .select_related("grade_level")
+            .order_by("grade_level__level_number", "name")
+        )
     elif teacher and teacher.can_handle_classes:
-        sections_qs = (
-            Section.objects.filter(
-                id__in=get_teacher_section_ids(teacher), is_active=True, **sy_section_filter
-            )
+        # Strict Homeroom Adviser scoping: Advisory tab only exposes sections the user advises.
+        oversight_qs = (
+            Section.objects.filter(id__in=advisory_ids, is_active=True, **sy_section_filter)
             .select_related("grade_level")
             .order_by("grade_level__level_number", "name")
         )
     else:
-        sections_qs = Section.objects.none()
+        oversight_qs = Section.objects.none()
+
+    if section_id is not None:
+        if not oversight_qs.filter(id=section_id).exists():
+            raise AppError(
+                "FORBIDDEN",
+                "You can only view the advisory attendance matrix for your own assigned advisory section.",
+                403,
+            )
+
+    use_oversight_scope = bool(leader and (view_all or section_id is not None))
+    if use_oversight_scope:
+        sections_qs = oversight_qs
+        effective_scope = "ALL_SECTIONS"
+    elif leader:
+        sections_qs = oversight_qs.filter(id__in=advisory_ids)
+        effective_scope = "MY_ADVISORY"
+    else:
+        sections_qs = oversight_qs
+        effective_scope = "MY_ADVISORY"
 
     available = [
         {
@@ -427,6 +514,13 @@ def get_adviser_matrix(*, user, section_id: int | None = None, target_date=None,
             "is_holiday": is_holiday,
             "has_advisory_class": False,
             "is_adviser": False,
+            "can_view_all_sections": bool(leader),
+            "scope": effective_scope,
+            "empty_message": (
+                "You do not have an assigned homeroom advisory section. Switch to All Sections to oversee school sections."
+                if leader
+                else "You are not assigned as a homeroom class adviser for any active section."
+            ),
             "available_sections": available,
             "schedules": [],
             "matrix": [],
@@ -545,9 +639,8 @@ def get_adviser_matrix(*, user, section_id: int | None = None, target_date=None,
             rec = log_map.get((enr.id, p.id))
             covered_by_pass = _period_covered_by_exit_pass(enr_passes, p.id)
             is_subsequent = bool(
-                first_seen_start is not None
-                and p.start_time is not None
-                and p.start_time > first_seen_start
+                first_seen_start is None
+                or (p.start_time is not None and p.start_time > first_seen_start)
             )
             if rec:
                 st_status, scan_t = rec
@@ -638,6 +731,8 @@ def get_adviser_matrix(*, user, section_id: int | None = None, target_date=None,
         "is_holiday": is_holiday,
         "has_advisory_class": True,
         "is_adviser": target.id in advisory_ids,
+        "can_view_all_sections": bool(leader),
+        "scope": effective_scope,
         "section_id": target.id,
         "section_name": target.name,
         "grade_level": target.grade_level.name if target.grade_level else "",
@@ -668,11 +763,24 @@ def get_attendance_logs(
         .order_by("-scanned_at")
     )
 
-    if not is_school_leader(user):
-        teacher = resolve_teacher_for_user(user)
-        if not teacher or not teacher.can_handle_classes:
+    scoped_sec_ids = get_scoped_section_ids_for_user(user)
+    scoped_period_ids = get_scoped_period_ids_for_user(user)
+    if scoped_sec_ids is not None:
+        if section_id and section_id not in scoped_sec_ids:
+            raise AppError(
+                "FORBIDDEN",
+                "You do not have access to attendance logs for this section.",
+                403,
+            )
+        if period_id and period_id not in (scoped_period_ids or set()):
+            raise AppError(
+                "FORBIDDEN",
+                "You do not have access to attendance logs for this class period.",
+                403,
+            )
+        if not scoped_period_ids:
             return []
-        qs = qs.filter(enrollment_id__in=get_teacher_enrollment_ids(teacher))
+        qs = qs.filter(class_period_id__in=scoped_period_ids)
 
     if section_id:
         qs = qs.filter(class_period__section_id=section_id)
@@ -749,12 +857,21 @@ def get_exit_passes_for_user(*, user, status_filter: str = "ALL", search: str = 
             | Q(destination__icontains=search)
         )
 
-    if not is_school_leader(user):
+    if not is_admin_or_principal(user):
         teacher = resolve_teacher_for_user(user)
         if not teacher:
             return qs.none()
-        scope_q = Q(teacher=teacher) | Q(issued_by=user)
-        if teacher.can_handle_classes:
-            scope_q = scope_q | Q(enrollment_id__in=get_teacher_enrollment_ids(teacher))
+        if is_department_head(user):
+            dept_teacher_ids = get_dept_head_teacher_ids(teacher)
+            dept_sec_ids = get_dept_head_section_ids(teacher)
+            scope_q = (
+                Q(teacher_id__in=dept_teacher_ids)
+                | Q(issued_by=user)
+                | Q(enrollment__section_id__in=dept_sec_ids)
+            )
+        else:
+            scope_q = Q(teacher=teacher) | Q(issued_by=user)
+            if teacher.can_handle_classes:
+                scope_q = scope_q | Q(enrollment_id__in=get_teacher_enrollment_ids(teacher))
         qs = qs.filter(scope_q)
     return qs

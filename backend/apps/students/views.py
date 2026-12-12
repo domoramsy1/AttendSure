@@ -8,11 +8,12 @@ from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
-from apps.accounts.selectors import resolve_teacher_for_user
+from apps.accounts.selectors import get_scoped_section_ids_for_user, resolve_teacher_for_user
 from apps.school.models import SchoolYear, Section
 from apps.school.selectors import format_section_label, get_sections_for_user
 from common.audit import AuditedModelViewSet, record_audit_log
 from common.cache_utils import bump_cache_version
+from common.exceptions import AppError
 from common.permissions import (
     IsAdminOrPrincipal,
     IsTeacherOrLeader,
@@ -140,6 +141,14 @@ class StudentViewSet(AuditedModelViewSet):
         sec_id = _parse_optional_int(
             self.request.query_params.get("section_id") or self.request.query_params.get("section")
         )
+        if sec_id is not None:
+            scoped_sec_ids = get_scoped_section_ids_for_user(self.request.user)
+            if scoped_sec_ids is not None and sec_id not in scoped_sec_ids:
+                raise AppError(
+                    "FORBIDDEN",
+                    "You do not have access to view students in this section.",
+                    403,
+                )
         gl_id = _parse_optional_int(
             self.request.query_params.get("grade_level_id") or self.request.query_params.get("grade_level")
         )
@@ -270,6 +279,14 @@ class StudentViewSet(AuditedModelViewSet):
     @action(detail=False, methods=["get"], url_path="qr-cards")
     def qr_cards(self, request):
         sec_id = _parse_optional_int(request.query_params.get("section_id"))
+        if sec_id is not None:
+            scoped_sec_ids = get_scoped_section_ids_for_user(request.user)
+            if scoped_sec_ids is not None and sec_id not in scoped_sec_ids:
+                raise AppError(
+                    "FORBIDDEN",
+                    "You do not have access to download student QR cards for this section.",
+                    403,
+                )
         cards = get_signed_qr_cards(
             user=request.user,
             section_id=sec_id,
@@ -415,6 +432,14 @@ class EnrollmentViewSet(AuditedModelViewSet):
         sec_id = _parse_optional_int(
             self.request.query_params.get("section_id") or self.request.query_params.get("section")
         )
+        if sec_id is not None:
+            scoped_sec_ids = get_scoped_section_ids_for_user(self.request.user)
+            if scoped_sec_ids is not None and sec_id not in scoped_sec_ids:
+                raise AppError(
+                    "FORBIDDEN",
+                    "You do not have access to view enrollments for this section.",
+                    403,
+                )
         return get_enrollments_for_user(
             user=self.request.user,
             section_id=sec_id,

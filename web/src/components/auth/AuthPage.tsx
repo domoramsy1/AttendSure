@@ -7,20 +7,15 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import apiClient, {
-  clearApiClientCache,
-  getSavedServerOverride,
-  isLocalOrLanHost,
-  resolveBaseUrl,
-} from '../../api/client';
+import apiClient, { clearApiClientCache } from '../../api/client';
 import { API_ROUTES, extractApiError } from '../../api/routes';
 import { useTheme } from '../../context/ThemeContext';
 import { useSchool } from '../../context/SchoolContext';
 import { isSafeImageUrl, SEAL_COLORS, type ThemeMode } from '../../theme/tokens';
 import { AttendSureLogo } from '../common/AttendSureLogo';
+import { CachedImage } from '../common/CachedImage';
 import { Button } from '../ui/Button';
 import { ControlSwitch } from '../ui/ControlSwitch';
-import { ServerConnectionModal } from '../modals/ServerConnectionModal';
 import type { UserSession } from '../../types/section';
 import type { LoginPayload } from '../../types/auth';
 import {
@@ -39,7 +34,6 @@ import {
   Moon,
   Lock,
   User,
-  Globe,
 } from 'lucide-react';
 
 interface AuthPageProps {
@@ -80,8 +74,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess, onLoginSucces
   const [cooldownSeconds, setCooldownSeconds] = useState<number>(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loginForm, setLoginForm] = useState<LoginPayload>({ username: '', password: '' });
-  const [isServerModalOpen, setIsServerModalOpen] = useState<boolean>(false);
-  const [activeServerLabel, setActiveServerLabel] = useState<string>(() => resolveBaseUrl());
 
   const usernameInputRef = useRef<HTMLInputElement | null>(null);
   const loginAbortRef = useRef<AbortController | null>(null);
@@ -418,10 +410,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess, onLoginSucces
               }}
             >
               {safeSchoolLogo ? (
-                <img
+                <CachedImage
                   src={safeSchoolLogo}
                   alt="School Seal"
+                  scope="public"
                   style={{ width: 20, height: 20, borderRadius: '50%', objectFit: 'contain', backgroundColor: tokens.porcelainBg, padding: 1, flexShrink: 0 }}
+                  fallback={<School size={15} color={tokens.onPrimary} style={{ flexShrink: 0 }} />}
                 />
               ) : (
                 <School size={15} color={tokens.onPrimary} style={{ flexShrink: 0 }} />
@@ -777,7 +771,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess, onLoginSucces
             </form>
           </div>
 
-          {/* Calm Account Governance & Server Connection Footnote */}
+          {/* Calm Account Governance Footnote */}
           <div
             style={{
               display: 'flex',
@@ -798,53 +792,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess, onLoginSucces
                 Accounts are issued by your <strong style={{ color: tokens.textSecondary }}>School Admin</strong>. Need a password reset? Contact the school office.
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.70rem', fontFamily: fonts.mono, color: tokens.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '64%' }}>
-                {(() => {
-                  try {
-                    const parsed = new URL(activeServerLabel);
-                    const isLan = isLocalOrLanHost(parsed.hostname);
-                    return `${isLan ? 'Local LAN' : 'Cloudflare / HTTPS'}: ${parsed.host}`;
-                  } catch {
-                    return activeServerLabel;
-                  }
-                })()}
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsServerModalOpen(true)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  padding: '4px 10px',
-                  borderRadius: 9999,
-                  borderWidth: 1,
-                  borderStyle: 'solid',
-                  borderColor: getSavedServerOverride() ? brand.secondary : tokens.borderStrong,
-                  backgroundColor: tokens.bgSurfaceSubtle,
-                  color: getSavedServerOverride() ? brand.secondary : tokens.textSecondary,
-                  fontSize: '0.70rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                <Globe size={12} />
-                <span>Server Connection</span>
-              </button>
-            </div>
           </div>
         </div>
       </div>
-
-      <ServerConnectionModal
-        isOpen={isServerModalOpen}
-        onClose={() => setIsServerModalOpen(false)}
-        onChanged={(nextUrl) => {
-          setActiveServerLabel(nextUrl);
-          void refreshSchool();
-        }}
-      />
     </div>
   );
 };

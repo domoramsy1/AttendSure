@@ -11,6 +11,11 @@ import apiClient, { peekApiCache, resolveMediaUrl } from '../api/client';
 import { API_ROUTES } from '../api/routes';
 import { isSafeImageUrl } from '../theme/tokens';
 import { preloadExportDependencies } from '../utils/reportExporters';
+import {
+  cacheMultipleMediaUrls,
+  getOfflineRecord,
+  setOfflineRecord,
+} from '../utils/offlineStore';
 
 export interface SchoolData {
   school_id: string;
@@ -259,6 +264,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } catch {
           // Ignore storage quota limits
         }
+        void setOfflineRecord('school_public_branding', 'public', next);
         return next;
       });
     },
@@ -287,6 +293,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } catch {
           // Ignore storage quota limits
         }
+        void setOfflineRecord('school_public_branding', 'public', next);
         return next;
       });
     } catch {
@@ -320,8 +327,15 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   useEffect(() => {
+    let active = true;
+    void getOfflineRecord<Record<string, unknown>>('school_public_branding').then((hit) => {
+      if (!active || !hit?.data) return;
+      setSchool((prev) => (prev.school_name ? prev : normalizeSchoolPayload(hit.data, prev)));
+      setLoading(false);
+    });
     void refreshSchool();
     return () => {
+      active = false;
       abortRef.current?.abort();
     };
   }, [refreshSchool]);
@@ -336,10 +350,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [refreshSchool]);
 
-  // Warm export libraries (jsPDF, html2canvas) and the 3 DMOS school logos during browser idle time
+  // Warm export libraries (jsPDF, html2canvas) and persist the 3 school logos in IndexedDB for offline mode
   useEffect(() => {
     if (school.school_name || school.school_logo || school.left_logo || school.right_logo) {
       preloadExportDependencies(school);
+      void setOfflineRecord('school_public_branding', 'public', school);
+      void cacheMultipleMediaUrls([
+        { url: school.school_logo, scope: 'public' },
+        { url: school.left_logo, scope: 'public' },
+        { url: school.right_logo, scope: 'public' },
+      ]);
     }
   }, [school]);
 

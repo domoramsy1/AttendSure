@@ -5,6 +5,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .feedback_views import SystemFeedbackDetailView, SystemFeedbackListCreateView
 from .views import (
     AttendSureTokenRefreshView,
     AuditLogListView,
@@ -61,5 +62,7 @@ urlpatterns = [
         MarkNotificationsSeenView.as_view(),
         name="auth-notifications-mark-seen",
     ),
+    path("feedback/", SystemFeedbackListCreateView.as_view(), name="auth-feedback-list-create"),
+    path("feedback/<int:pk>/", SystemFeedbackDetailView.as_view(), name="auth-feedback-detail"),
     path("", include(router.urls)),
 ]

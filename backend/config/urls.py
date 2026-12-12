@@ -11,10 +11,10 @@ from django.contrib import admin
 from django.http import Http404, HttpResponse, JsonResponse
 from django.urls import include, path, re_path
 from django.views.static import serve
-from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import AuthenticationFailed, InvalidToken, TokenError
 
 from apps.accounts.views import OnboardingCompleteView, OnboardingResetView
+from common.auth import RevocationAwareJWTAuthentication
 from common.media import (
     is_public_media_path,
     normalize_media_request_path,
@@ -31,7 +31,7 @@ def _is_authenticated_media_request(request) -> bool:
     if not auth_header or not auth_header.startswith("Bearer "):
         return False
     try:
-        auth_result = JWTAuthentication().authenticate(request)
+        auth_result = RevocationAwareJWTAuthentication().authenticate(request)
     except (AuthenticationFailed, InvalidToken, TokenError, Exception):
         return False
     if not auth_result:
@@ -91,7 +91,10 @@ def serve_cached_media(request, path):
     if not candidate.is_file():
         raise Http404("File not found.")
 
-    if getattr(settings, "USE_NGINX_X_ACCEL_REDIRECT", False):
+    if (
+        getattr(settings, "USE_NGINX_X_ACCEL_REDIRECT", False)
+        and request.META.get("HTTP_X_ATTENDSURE_DIRECT") != "1"
+    ):
         response = HttpResponse(status=200)
         response["Content-Type"] = ""
         response["X-Accel-Redirect"] = f"/_protected_media/{quote(rel_path, safe='/')}"
@@ -102,6 +105,7 @@ def serve_cached_media(request, path):
         response["Cache-Control"] = "public, max-age=86400"
     elif rel_path.startswith("exit_passes/"):
         response["Cache-Control"] = "private, no-store"
+        response["Content-Security-Policy"] = "default-src 'none'; sandbox"
     else:
         response["Cache-Control"] = "private, max-age=14400"
 

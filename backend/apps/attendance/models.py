@@ -112,6 +112,8 @@ class ClassAttendance(models.Model):
         indexes = [
             models.Index(fields=["class_period", "attendance_date"], name="idx_clsatt_period_date"),
             models.Index(fields=["attendance_date", "status"], name="idx_clsatt_date_status"),
+            models.Index(fields=["attendance_date", "enrollment"], name="idx_clsatt_date_enr"),
+            models.Index(fields=["attendance_date", "-scanned_at"], name="idx_clsatt_date_scanned"),
         ]
 
 
@@ -181,6 +183,14 @@ class ExitPass(models.Model):
             models.Index(
                 fields=["is_cancelled", "returned_at", "valid_until"],
                 name="idx_exitpass_state_window",
+            ),
+            models.Index(
+                fields=["pass_scope", "is_cancelled", "returned_at", "valid_until"],
+                name="idx_exitpass_scope_active",
+            ),
+            models.Index(
+                fields=["enrollment", "is_cancelled", "issued_at"],
+                name="idx_exitpass_enr_window",
             ),
         ]
 

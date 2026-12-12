@@ -13,6 +13,8 @@ from django.utils.dateparse import parse_datetime
 
 from apps.accounts.models import TeacherProfile
 from apps.accounts.selectors import (
+    get_dept_head_section_ids,
+    get_scoped_section_ids_for_user,
     get_teacher_section_ids,
     get_teacher_student_ids,
     resolve_teacher_for_user,
@@ -25,7 +27,7 @@ from common.cache_utils import bump_cache_version
 from common.exceptions import AppError
 from common.gps import verify_campus_gps
 from common.media import build_media_url
-from common.permissions import is_school_leader
+from common.permissions import is_admin_or_principal, is_department_head, is_school_leader
 from common.qr_signer import verify_student_qr
 from common.time_utils import format_time_12h, local_day_bounds
 from common.validators import parse_positive_int
@@ -500,8 +502,13 @@ def record_student_qr_scan(
         )
 
     is_adviser = bool(teacher and section.adviser_id == teacher.id)
+    exec_leader = is_admin_or_principal(user)
+    dept_in_scope = bool(
+        is_department_head(user) and teacher and section.id in get_dept_head_section_ids(teacher)
+    )
     if not (
-        leader
+        exec_leader
+        or dept_in_scope
         or is_adviser
         or (active_period and teacher and active_period.teacher_id == teacher.id)
     ):
@@ -693,7 +700,9 @@ def sync_offline_qr_scans(*, user, raw_scans: list[dict]) -> dict:
     max_future_dt = server_sync_time + timedelta(minutes=30)
     min_past_dt = server_sync_time - timedelta(days=365)
 
-    allowed_section_ids = None if leader else get_teacher_section_ids(teacher)
+    allowed_section_ids = get_scoped_section_ids_for_user(user)
+    exec_leader = is_admin_or_principal(user)
+    is_dh = is_department_head(user)
 
     batch = list(raw_scans[:500])
     results: list[dict | None] = [None] * len(batch)
@@ -983,7 +992,8 @@ def sync_offline_qr_scans(*, user, raw_scans: list[dict]) -> dict:
                 continue
 
         is_period_teacher = bool(teacher and period.teacher_id == teacher.id)
-        if not (leader or is_adviser or is_period_teacher):
+        dept_allowed = bool(is_dh and allowed_section_ids is not None and enr.section_id in allowed_section_ids)
+        if not (exec_leader or dept_allowed or is_adviser or is_period_teacher):
             _reject_item(
                 idx,
                 "You can only sync scans for your own class period or advisory section.",
@@ -1283,7 +1293,10 @@ def save_manual_attendance(
         raise AppError("INVALID_STATUS", "Status must be PRESENT, LATE, ABSENT, or EXCUSED.", 400)
 
     leader = is_school_leader(user)
+    exec_leader = is_admin_or_principal(user)
+    is_dh = is_department_head(user)
     teacher = resolve_teacher_for_user(user)
+    dept_sec_ids = get_dept_head_section_ids(teacher) if (is_dh and teacher) else set()
 
     if enrollment_id is not None:
         enr = (
@@ -1328,6 +1341,13 @@ def save_manual_attendance(
         )
         if not enr:
             raise AppError("NOT_ENROLLED", "Student has no active section enrollment.", 400)
+
+    if is_dh and enr.section_id not in dept_sec_ids:
+        raise AppError(
+            "FORBIDDEN",
+            "You can only update attendance for students in your department.",
+            403,
+        )
 
     today = timezone.localdate()
     target_date = today
@@ -1531,7 +1551,11 @@ def mark_unscanned_students_absent(
     section = period.section
     is_adviser = bool(teacher and section.adviser_id == teacher.id)
     is_period_teacher = bool(teacher and period.teacher_id == teacher.id)
-    if not (leader or is_adviser or is_period_teacher):
+    exec_leader = is_admin_or_principal(user)
+    dept_allowed = bool(
+        is_department_head(user) and teacher and section.id in get_dept_head_section_ids(teacher)
+    )
+    if not (exec_leader or dept_allowed or is_adviser or is_period_teacher):
         raise AppError(
             "FORBIDDEN_SECTION",
             "You can only mark attendance for your assigned classes or advisory section.",

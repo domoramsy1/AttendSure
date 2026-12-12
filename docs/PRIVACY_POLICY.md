@@ -1,7 +1,7 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Privacy Policy
 
 **Document Version:** 1.0.0  
-**Effective Date:** December 11, 2026  
+**Effective Date:** December 12, 2026  
 **Legal Compliance Framework:** Republic Act No. 10173 (Philippine Data Privacy Act of 2012), its Implementing Rules and Regulations (IRR), National Privacy Commission (NPC) Circulars, DepEd School Form Guidelines, and Civil Service Commission (CSC) Rules  
 **Applies To:** AttendSure Web Portal, Desktop App (Electron — Windows, macOS & Linux), Mobile App (Android & iOS), and Backend Services
 
@@ -41,7 +41,7 @@ AttendSure stores only the minimum records necessary to fulfill Philippine DepEd
 | **Contact Details** | Official email address and mobile phone number. | Administrative coordination and staff directory. |
 | **Device & Cryptographic Verification** | 1-to-1 `bound_device_id`, device model name, asymmetric public key (`biometric_public_key`, `biometric_key_algorithm`, `biometric_key_id`). *(Never stores private keys or raw biometrics.)* | Prevents proxy Time In ("buddy punching") and authenticates teacher check-ins cryptographically. |
 | **Daily Time Records (DTR)** | Daily Time In / Time Out timestamps (`Asia/Manila`), attendance status, verification method, check-in/check-out coordinates, Manual Time Log requests & reasons, monthly DTR submission and leader approval timestamps. | Statutory **Civil Service Form No. 48 (DTR)** generation, payroll/leave verification, and administrative integrity. |
-| **On-Duty Campus GPS & Phone Health** | Timestamped latitude, longitude, GPS accuracy (meters), zone status (`On Campus`, `Official Exit Pass`, `Outside`, `Off Duty`), battery %, charging/battery-saver flag, network type (`Wi-Fi`/`Cellular`/`None`), GPS enabled state, and app foreground/background state. | Verifies on-campus presence during duty hours, detects signal-loss/loafing alerts, and supports Emergency Roll-Call. |
+| **On-Duty Campus GPS & Phone Health** | Timestamped latitude, longitude, GPS accuracy (meters), zone status (`On Campus`, `Official Exit Pass`, `Outside`, `Off Duty`), battery %, charging/battery-saver flag, network type (`Wi-Fi`/`Cellular`/`None`), GPS enabled state, app state (`App Open` / `Background` / `Closed`), and unique `client_ping_uuid` for duplicate-free offline sync. | Verifies on-campus presence during duty hours (including offline periods via durable on-device SQLite queue), detects signal-loss/loafing alerts, and supports Emergency Roll-Call. |
 | **Official Locator Slips** | Destination, reason, valid time window, peer-approval metadata, return timestamp, and optional uploaded travel order / memo image or PDF (max 2 MB). | Authorizes official off-campus DepEd business and prevents false loafing alerts or incorrect DTR undertime. |
 
 ### B. Student (Learner) Records & Statutory DepEd SF1 Metadata
@@ -72,7 +72,7 @@ AttendSure processes personal and sensitive personal information strictly under 
 
 5.1. **Strict Internal Need-to-Know Isolation.** AttendSure enforces synchronized 5-role access control on the backend, web portal, and mobile app:
 - Non-teaching staff cannot view any student record, class list, or academic report.
-- Classroom teachers and advisers can view and export data **only** for sections and students they are assigned to teach or advise.
+- Classroom teachers can view, scan, and export data **only** for sections and students in their own assigned class periods; homeroom advisers access **only** their own assigned advisory section(s) for Advisory, SF1/SF2, and SARDO; Department Heads are strictly scoped to teachers and classes within their own department.
 - Server-side document caches strictly isolate cached export files by user scope and signatory identity so Teacher A can never receive Teacher B's or an Administrator's cached file.
 
 5.2. **Official DepEd & CSC Submissions (With Privacy Masking).**
@@ -88,8 +88,8 @@ AttendSure processes personal and sensitive personal information strictly under 
 AttendSure implements layered security controls aligned with **NPC Circular 16-01 (Security of Personal Data in Government Agencies)** and OWASP standards:
 
 - **Transport & Web Security:** Production HTTPS/TLS encryption, strict `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, strict Content Security Policy (CSP), and `Cache-Control: no-store, private` on authentication, profile, and sensitive export responses.
-- **Authentication & Session Protection:** Industry-standard salted password hashing, 30-minute JWT access tokens, rotating and blacklisted 7-day refresh tokens, immediate cross-device access-token revocation on password change/device reset/deactivation, and 5-strike login lockouts.
-- **Protected Media & Upload Safety:** Student photos, teacher photos, and Exit Pass excuse-letter PDFs are **never publicly browsable**. Every private media file requires either an authenticated sign-in session or a **12-hour signed link** streamed privately through Nginx (`X-Accel-Redirect`). Uploaded images and PDFs are verified for real file type headers, capped at safe image dimensions (16 MP / 6,000 px), and limited to 2 MB per file.
+- **Authentication & Session Protection:** Industry-standard salted password hashing, 30-minute JWT access tokens, rotating and blacklisted **30-day refresh tokens** (with offline-safe session retention so temporary Wi-Fi/mobile-data drops never force re-login; normal mobile sign-in rotates only prior mobile refresh tokens without kicking out active classroom laptop Web sessions), mandatory single-use server `biometric_nonce` on teacher check-ins, immediate cross-device access-token revocation on password change/device reset/deactivation, and 5-strike login lockouts.
+- **Protected Media & Upload Safety:** Student photos, teacher photos, and Exit Pass excuse-letter PDFs are **never publicly browsable**. Every private media file requires either an authenticated sign-in session or a **12-hour signed link** streamed privately through Nginx (`X-Accel-Redirect`), with `Content-Security-Policy: default-src 'none'; sandbox` enforced on uploaded `exit_passes/` attachments so PDFs can never execute scripts. Uploaded images and PDFs are verified for real file type headers, capped at safe image dimensions (16 MP / 6,000 px), and limited to 2 MB per file.
 - **Anti-Injection & Anti-Tampering:** Safe parameterized database queries (blocking SQL injection), strict HTML escaping (`escapeHtml`) across all print and office templates, sandboxed Electron desktop printing (removing any `<script>` or redirect tags), and automatic spreadsheet formula neutralization on `.csv` and `.xls` exports and imports.
 - **Two-Person Integrity & Immutable Audit Trail:** Peer-review enforcement blocks self-approval of DTRs, Manual Time Logs, and Locator Slips and blocks self-resolution of loafing alerts, backed by permanent `AuditLog` entries.
 
@@ -108,7 +108,7 @@ Each deploying School must maintain retention periods aligned with **DepEd**, **
 | **Raw Campus GPS Location Pings (`TeacherLocationPing`)** | 90 days to 1 school year (configurable by School) | Summary DTR timestamps remain in `TeacherDailyAttendance`; raw high-frequency GPS breadcrumb pings should be purged annually once DTR periods are finalized. |
 | **System `AuditLog` Records** | At least 3–5 years | Retained for security forensics and NPC compliance audits. |
 | **Expired Refresh Tokens (JWT Blacklist)** | Automated daily cleanup | Purged automatically every day at **2:30 AM (Asia/Manila)** via scheduled Celery Beat task. |
-| **Device Offline Queues (`localStorage` / `AsyncStorage`)** | Cleared immediately upon server sync confirmation (GPS pings older than 24h auto-pruned) | User-scoped storage cleared on account switch or explicit Sign Out. |
+| **Device Offline Queues (`localStorage` / `expo-sqlite`)** | Cleared immediately upon server per-item sync confirmation (GPS pings older than 24h auto-pruned; up to 2,000 pings retained in WAL SQLite) | User-scoped storage and offline class lists cleared on account switch or explicit Sign Out. |
 
 ---
 
@@ -141,7 +141,7 @@ AttendSure uses minimal essential local storage solely for authentication, offli
 
 | Storage Mechanism | Keys / Data Stored | Purpose & Clearing Behavior |
 |---|---|---|
-| **Web `localStorage` / `sessionStorage` & Memory Cache** | Session tokens/user profile metadata, user-scoped offline QR scan queue (`attendsure_offline_qr_queue_<user>`), theme preference (`Light`/`Dark`/`High-Contrast`), language (`EN`/`FIL`), page setup margins, schedule alarm settings, and a short in-memory export file cache (max 25 files, 60s TTL). | Keeps offline scans safe during Wi-Fi outages, avoids duplicate server downloads, and remembers UI preferences. Auth and in-memory export caches clear automatically on Sign Out or any data edit. |
+| **Web `localStorage` / `sessionStorage`, IndexedDB & Memory Cache** | Session tokens/user profile metadata, user-scoped offline QR scan queue (`attendsure_offline_qr_queue_<user>`), IndexedDB offline class lists and cached avatars, theme preference (`Light`/`Dark`/`High-Contrast`), sound effects preference, page setup margins, schedule alarm settings, and a short in-memory export file cache (max 25 files, 60s TTL). | Keeps offline scans safe during Wi-Fi outages, avoids duplicate server downloads, and remembers UI preferences. Private cached data, avatars, auth tokens, and export caches clear automatically on Sign Out. |
 | **Mobile `expo-secure-store`** | JWT access/refresh tokens, 1-to-1 device identifier, and the teacher's hardware-backed **Ed25519 private signing key**. | Encrypted OS keystore/keychain storage; private key never leaves the phone. Tokens clear on Sign Out. |
 | **Mobile `AsyncStorage` & Memory Cache** | Cached user profile metadata, offline QR scan queue (`attendsure_offline_qr_scans`), offline GPS queue (`attendsure_unified_gps_queue_v3`), cached school letterhead logo images (max 32 entries), short in-memory export cache (max 20 files, 60s TTL), and UI preferences. | Enables offline classroom scanning, fast mobile report exports, and reliable duty check-in sync; user-scoped caches clear automatically when switching accounts or signing out. |
 

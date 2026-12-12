@@ -29,7 +29,7 @@ import { useThemeMode } from '../context/ThemeContext';
 import { useOfflineSync } from '../context/OfflineSyncContext';
 import { useTeacherDutyLocation } from '../context/TeacherDutyLocationContext';
 import { getFriendlyErrorMessage, type ThemePalette } from '../constants/theme';
-import { canScanStudentQr } from '../utils/permissions';
+import { canScanStudentQr, isSchoolLeader } from '../utils/permissions';
 import { isCanceledError, resolveMediaUrl, showNotice } from '../utils/helpers';
 import { getServerBaseUrl } from '../services/configService';
 import { getOrCreateDeviceUuid } from '../services/deviceService';
@@ -40,10 +40,10 @@ import {
   verifyMobileQrLocallyOffline,
 } from '../services/offlineQueue';
 import {
-  playScanErrorSound,
-  playScanSuccessSound,
-  playScanWarningSound,
-} from '../services/soundService';
+  playSoundFeedback,
+  preloadSoundEffects,
+  useSoundEffectsSetting,
+} from '../utils/soundFeedback';
 import { format12HourTime, getRealDeviceModel } from '../services/telemetryService';
 import { acquirePreciseCampusLocation } from '../services/gpsPrecision';
 import {
@@ -107,6 +107,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
   const insets = useSafeAreaInsets();
   const { user, refreshUser } = useAuth();
   const { palette, fonts } = useThemeMode();
+  const { soundEffectsEnabled, toggleSoundEffects } = useSoundEffectsSetting();
   const { isOnline, isSyncing: syncingQr, pendingQrCount: queuedQrCount, syncNow } = useOfflineSync();
   const { liveCoords, setLocalOnDuty } = useTeacherDutyLocation();
   const liveCoordsRef = useRef(liveCoords);
@@ -115,6 +116,8 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
   const [permission, requestPermission] = useCameraPermissions();
 
   const allowStudentQr = canScanStudentQr(user);
+  const canSwitchScannerScope = isSchoolLeader(user);
+  const [scannerScope, setScannerScope] = useState<'MY_CLASSES' | 'ALL_CLASSES'>('MY_CLASSES');
   const [mode, setMode] = useState<ScannerMode>(allowStudentQr ? 'STUDENT_QR' : 'TEACHER_CHECKIN');
   const [serverBase, setServerBase] = useState<string>('');
   const [scanPhotoFailed, setScanPhotoFailed] = useState<boolean>(false);
@@ -191,9 +194,11 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
       );
     };
 
-    // Load locally cached class lists immediately so Airplane Mode shows periods right away
+    const reqMode = canSwitchScannerScope && scannerScope === 'ALL_CLASSES' ? 'all' : 'mine';
+
+    // Load locally cached class lists immediately so Airplane Mode shows assigned periods right away
     const [cachedPeriods, base] = await Promise.all([
-      getCachedMobileClassLists().catch(() => []),
+      reqMode === 'mine' ? getCachedMobileClassLists().catch(() => []) : Promise.resolve([]),
       getServerBaseUrl().catch(() => ''),
     ]);
     if (!isMountedRef.current) return;
@@ -202,11 +207,11 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
       applyMappedList(cachedPeriods);
     }
 
-    // Refresh full class lists + signed QR cache when online (always apply so removed assignments clear)
-    const freshPeriods = await refreshMobileClassListCache();
+    // Refresh class lists + signed QR cache when online (always apply so removed assignments clear)
+    const freshPeriods = await refreshMobileClassListCache({ mode: reqMode });
     if (!isMountedRef.current) return;
     applyMappedList(freshPeriods);
-  }, []);
+  }, [canSwitchScannerScope, scannerScope]);
 
   const refreshPhoneLockCapability = useCallback(() => {
     checkPhoneLockCapability()
@@ -243,6 +248,10 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
       void cancelPhoneLockPrompt();
     };
   }, [loadAssignedClasses, allowStudentQr, refreshPhoneLockCapability]);
+
+  useEffect(() => {
+    void preloadSoundEffects();
+  }, []);
 
   useEffect(() => {
     if (mode === 'TEACHER_CHECKIN') {
@@ -294,7 +303,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
         photoUrl: null,
         errorDetail: 'Tap your active class pill above before scanning.',
       });
-      void playScanWarningSound();
+      void playSoundFeedback('qr_error');
       return;
     }
 
@@ -328,7 +337,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
             localCheck.reason ||
             'Please scan an official AttendSure student QR ID for the selected class.',
         });
-        void playScanErrorSound();
+        void playSoundFeedback('qr_error');
         return;
       }
 
@@ -359,9 +368,9 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
         photoUrl: resolvedPhoto,
       });
       if (queued.alreadyQueued) {
-        void playScanWarningSound();
+        void playSoundFeedback('qr_duplicate');
       } else {
-        void playScanSuccessSound();
+        void playSoundFeedback('qr_success');
       }
     };
 
@@ -411,9 +420,9 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
       });
 
       if (duplicate) {
-        void playScanWarningSound();
+        void playSoundFeedback('qr_duplicate');
       } else {
-        void playScanSuccessSound();
+        void playSoundFeedback('qr_success');
       }
 
       DeviceEventEmitter.emit(ATTENDANCE_UPDATED_EVENT, {
@@ -442,7 +451,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
             'We could not verify this QR card. Please ask the student for their official AttendSure QR ID.'
           ),
         });
-        void playScanErrorSound();
+        void playSoundFeedback('qr_error');
       }
     } finally {
       inFlightQrSetRef.current.delete(rawQr);
@@ -482,12 +491,12 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
     );
 
     try {
-      // Request a short-lived single-use server challenge nonce and sync school server clock
-      let serverChallengeNonce: string | undefined;
+      // Request a mandatory short-lived single-use server challenge nonce and sync school server clock
+      let serverChallengeNonce = '';
       try {
         const challengeRes = await apiClient.get<{ nonce?: string; server_time_ms?: number }>(
           ENDPOINTS.CAMPUS_CHECK_IN_CHALLENGE,
-          { signal: controller.signal, timeout: 4000 }
+          { signal: controller.signal, timeout: 6000 }
         );
         if (challengeRes.data?.server_time_ms) {
           syncServerClockFromMs(challengeRes.data.server_time_ms);
@@ -495,8 +504,29 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
         if (challengeRes.data?.nonce) {
           serverChallengeNonce = String(challengeRes.data.nonce).trim();
         }
-      } catch {
-        // Backend still verifies Ed25519 signature freshness and single-use replay hash
+      } catch (challengeErr: unknown) {
+        if (!isMountedRef.current || controller.signal.aborted) return;
+        setCheckInStep('IDLE');
+        setStatusIsError(true);
+        setStatusMessage(
+          getFriendlyErrorMessage(
+            challengeErr,
+            'Could not get a check-in security code from the school server. Check your internet connection and try again.'
+          )
+        );
+        void playSoundFeedback('checkin_error');
+        return;
+      }
+
+      if (!serverChallengeNonce) {
+        if (!isMountedRef.current || controller.signal.aborted) return;
+        setCheckInStep('IDLE');
+        setStatusIsError(true);
+        setStatusMessage(
+          'Could not get a check-in security code from the school server. Please try again.'
+        );
+        void playSoundFeedback('checkin_error');
+        return;
       }
 
       if (!isMountedRef.current || controller.signal.aborted) return;
@@ -518,7 +548,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
         setCheckInStep('IDLE');
         setStatusIsError(true);
         setStatusMessage(errMsg);
-        void playScanErrorSound();
+        void playSoundFeedback('checkin_error');
         showNotice('Phone Lock Verification Needed', errMsg);
         return;
       }
@@ -545,7 +575,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
         setCheckInStep('IDLE');
         setStatusIsError(true);
         setStatusMessage(msg);
-        void playScanWarningSound();
+        void playSoundFeedback('checkin_error');
         showNotice('Location Needed', 'Allow location access to verify school campus boundaries.');
         return;
       }
@@ -604,7 +634,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
         setCheckInStep('IDLE');
         setStatusIsError(true);
         setStatusMessage(msg);
-        void playScanErrorSound();
+        void playSoundFeedback('checkin_error');
         showNotice('Mock Location Active', msg);
         return;
       }
@@ -617,7 +647,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
         setCheckInStep('IDLE');
         setStatusIsError(true);
         setStatusMessage(msg);
-        void playScanWarningSound();
+        void playSoundFeedback('checkin_error');
         showNotice('Refresh GPS Signal', msg);
         return;
       }
@@ -628,7 +658,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
         setCheckInStep('IDLE');
         setStatusIsError(true);
         setStatusMessage(msg);
-        void playScanWarningSound();
+        void playSoundFeedback('checkin_error');
         showNotice('Weak GPS Signal', msg);
         return;
       }
@@ -668,7 +698,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
       if (!isMountedRef.current || controller.signal.aborted) return;
 
       await setLocalOnDuty(checkInAction === 'TIME_IN');
-      void playScanSuccessSound();
+      void playSoundFeedback('checkin_success');
       void refreshUser();
 
       const recordedAt = String(res.data?.recorded_at || '').trim() || format12HourTime(getServerNow());
@@ -694,7 +724,7 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
       showNotice(checkInAction === 'TIME_IN' ? 'Timed In' : 'Timed Out', replyMsg);
     } catch (err: unknown) {
       if (!isMountedRef.current || isCanceledError(err)) return;
-      void playScanErrorSound();
+      void playSoundFeedback('checkin_error');
       const friendly = getFriendlyErrorMessage(
         err,
         'Move closer to a window or step inside the school boundary with your paired phone to complete Time In / Out.'
@@ -765,6 +795,21 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
               {mode === 'STUDENT_QR' ? 'Student Camera QR Scan' : 'Teacher Time In / Out'}
             </Text>
           </View>
+          <TouchableOpacity
+            style={styles.soundToggleBtn}
+            onPress={() => void toggleSoundEffects()}
+            activeOpacity={0.78}
+            accessibilityRole="button"
+            accessibilityLabel={
+              soundEffectsEnabled ? 'Mute scanner sound effects' : 'Unmute scanner sound effects'
+            }
+          >
+            <Ionicons
+              name={soundEffectsEnabled ? 'volume-high-outline' : 'volume-mute-outline'}
+              size={18}
+              color={palette.onPrimary}
+            />
+          </TouchableOpacity>
         </View>
 
         {allowStudentQr && (
@@ -815,6 +860,9 @@ export const ScannerScreen: React.FC<ScannerScreenProps> = ({ onBack }) => {
           classes={classes}
           selectedPeriodKey={selectedPeriodKey}
           onSelectPeriod={setSelectedPeriodKey}
+          canSwitchScope={canSwitchScannerScope}
+          scannerScope={scannerScope}
+          onChangeScope={setScannerScope}
           queuedQrCount={queuedQrCount}
           syncingQr={syncingQr}
           onSyncQueuedScans={() => void handleSyncQueuedScans()}
@@ -873,6 +921,15 @@ const createStyles = (palette: ThemePalette, fonts: ReturnType<typeof useThemeMo
       backgroundColor: palette.headerSurface,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    soundToggleBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: palette.headerSurface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginLeft: 8,
     },
     headerEyebrow: {
       fontSize: fonts.xxs,

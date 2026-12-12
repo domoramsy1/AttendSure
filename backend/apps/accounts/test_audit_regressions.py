@@ -500,7 +500,7 @@ class AuditRegressionTests(APITestCase):
         # Date-range filtering on loafing incidents works cleanly
         today = timezone.localdate()
         LoafingIncident.objects.create(
-            incident_type="TEACHER_LOAFING",
+            incident_type="TEACHER_OUTSIDE_GEOFENCE",
             teacher=self.teacher_a,
             status="OPEN",
             remarks="Outside campus test",
@@ -551,3 +551,84 @@ class AuditRegressionTests(APITestCase):
                 sql.upper(),
                 f"select_for_update query contains LEFT OUTER JOIN (breaks PostgreSQL): {sql}",
             )
+
+    def test_mobile_login_access_token_persists_full_ttl_and_revokes_immediately_on_reset(self):
+        """
+        Regression test for the 15-second mobile auto-logout bug:
+        Mobile login revokes prior tokens and mints a fresh access token in the same second.
+        The fresh JTI allowlist must use the full access-token revocation TTL (not 15s),
+        while a later device reset must still revoke the active access token immediately.
+        """
+        from unittest.mock import patch
+        from django.core.cache import cache
+        from rest_framework_simplejwt.tokens import AccessToken
+        from common.auth import (
+            ALLOWED_FRESH_JTI_PREFIX,
+            _access_token_revocation_ttl,
+            revoke_user_access_tokens,
+        )
+
+        recorded_jti_timeouts: list[int] = []
+        original_cache_set = cache.set
+
+        def tracking_cache_set(key, value, timeout=None, *args, **kwargs):
+            if isinstance(key, str) and key.startswith(ALLOWED_FRESH_JTI_PREFIX):
+                recorded_jti_timeouts.append(int(timeout or 0))
+            return original_cache_set(key, value, timeout=timeout, *args, **kwargs)
+
+        with patch.object(cache, "set", side_effect=tracking_cache_set):
+            login_res = self.client.post(
+                "/api/v1/accounts/login/",
+                {
+                    "username": "audit_teacher_a",
+                    "password": "AuditPass2026!",
+                    "device_id": "PHONE-PERSIST-001",
+                    "device_model": "Samsung SM-A035F",
+                    "client_platform": "android",
+                },
+                format="json",
+            )
+
+        self.assertEqual(login_res.status_code, 200, login_res.data)
+        access_token = login_res.data["access"]
+        refresh_token = login_res.data["refresh"]
+        self.assertTrue(access_token)
+        self.assertTrue(refresh_token)
+
+        min_expected_ttl = _access_token_revocation_ttl()
+        self.assertTrue(recorded_jti_timeouts, "Expected fresh JTI allowlist entry on mobile login.")
+        self.assertGreaterEqual(
+            recorded_jti_timeouts[-1],
+            min_expected_ttl,
+            f"Fresh JTI allowlist TTL ({recorded_jti_timeouts[-1]}s) must cover full access token lifetime ({min_expected_ttl}s).",
+        )
+
+        # Fresh mobile access token works against authenticated endpoints
+        me_res = self.client.get(
+            "/api/v1/accounts/me/",
+            HTTP_AUTHORIZATION=f"Bearer {access_token}",
+        )
+        self.assertEqual(me_res.status_code, 200, me_res.data)
+
+        # Refresh token issued at mobile login exchanges cleanly for a new access token
+        ref_res = self.client.post(
+            "/api/v1/accounts/token/refresh/",
+            {"refresh": refresh_token},
+            format="json",
+        )
+        self.assertEqual(ref_res.status_code, 200, ref_res.data)
+        refreshed_access = ref_res.data["access"]
+        self.assertTrue(AccessToken(refreshed_access).get("jti"))
+
+        # Subsequent revocation (e.g., Admin Reset Phone Lock) immediately rejects both tokens
+        revoke_user_access_tokens(self.teacher_a.user_id)
+        revoked_me = self.client.get(
+            "/api/v1/accounts/me/",
+            HTTP_AUTHORIZATION=f"Bearer {access_token}",
+        )
+        self.assertEqual(revoked_me.status_code, 401)
+        revoked_refreshed_me = self.client.get(
+            "/api/v1/accounts/me/",
+            HTTP_AUTHORIZATION=f"Bearer {refreshed_access}",
+        )
+        self.assertEqual(revoked_refreshed_me.status_code, 401)

@@ -10,8 +10,10 @@ from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.utils import timezone
 
-from apps.accounts.models import AuditLog, UserNotificationReadState, UserProfile
+from apps.accounts.models import AuditLog, SystemFeedback, UserNotificationReadState, UserProfile
 from apps.accounts.selectors import (
+    get_dept_head_section_ids,
+    get_dept_head_teacher_ids,
     get_teacher_enrollment_ids,
     get_teacher_section_ids,
     resolve_teacher_for_user,
@@ -21,7 +23,13 @@ from apps.campus.models import LoafingIncident, ManualTimeLogRequest, MonthlyTim
 from apps.school.models import SchoolHoliday
 from apps.students.models import ACTIVE_ENROLLMENT_STATUSES, Enrollment
 from common.cache_utils import bump_cache_version, get_cache_version, get_or_compute_cached
-from common.permissions import get_user_role, is_school_leader, is_system_admin
+from common.permissions import (
+    get_user_role,
+    is_admin_or_principal,
+    is_department_head,
+    is_school_leader,
+    is_system_admin,
+)
 from common.time_utils import format_datetime_12h, format_time_12h, local_day_bounds
 
 ALL_NOTIFICATION_CATEGORIES = (
@@ -151,9 +159,16 @@ def _collect_dtr_notifications(
     dtr_seen = seen_map.get("dtr")
 
     if leader:
+        dept_teacher_ids = (
+            get_dept_head_teacher_ids(own_teacher)
+            if (is_department_head(user) and own_teacher is not None)
+            else None
+        )
         pending_logs_qs = ManualTimeLogRequest.objects.filter(status="PENDING").select_related(
             "teacher", "teacher__user"
         )
+        if dept_teacher_ids is not None:
+            pending_logs_qs = pending_logs_qs.filter(teacher_id__in=dept_teacher_ids)
         if not user.is_superuser and own_teacher is not None:
             pending_logs_qs = pending_logs_qs.exclude(teacher=own_teacher)
         pending_logs = list(pending_logs_qs.order_by("-created_at")[:25])
@@ -193,6 +208,8 @@ def _collect_dtr_notifications(
             is_submitted=True,
             is_dept_head_approved=False,
         ).select_related("teacher", "teacher__user")
+        if dept_teacher_ids is not None:
+            submitted_dtrs_qs = submitted_dtrs_qs.filter(teacher_id__in=dept_teacher_ids)
         if not user.is_superuser and own_teacher is not None:
             submitted_dtrs_qs = submitted_dtrs_qs.exclude(teacher=own_teacher)
         submitted_dtrs = list(submitted_dtrs_qs.order_by("-submitted_at", "-updated_at")[:25])
@@ -309,12 +326,24 @@ def _collect_gate_pass_notifications(
 
     if leader:
         pass_seen = seen_map.get("gate-passes")
+        dept_teacher_ids = (
+            get_dept_head_teacher_ids(own_teacher)
+            if (is_department_head(user) and own_teacher is not None)
+            else None
+        )
+        dept_sec_ids = (
+            get_dept_head_section_ids(own_teacher)
+            if (is_department_head(user) and own_teacher is not None)
+            else None
+        )
         pending_slips_qs = ExitPass.objects.filter(
             pass_scope="TEACHER",
             is_approved=False,
             is_cancelled=False,
             returned_at__isnull=True,
         ).select_related("teacher", "teacher__user")
+        if dept_teacher_ids is not None:
+            pending_slips_qs = pending_slips_qs.filter(teacher_id__in=dept_teacher_ids)
         if not user.is_superuser and own_teacher is not None:
             pending_slips_qs = pending_slips_qs.exclude(teacher=own_teacher)
         pending_slips = list(pending_slips_qs.order_by("-issued_at")[:25])
@@ -358,6 +387,8 @@ def _collect_gate_pass_notifications(
             .exclude(issued_by=user)
             .select_related("enrollment__student")
         )
+        if dept_sec_ids is not None:
+            student_passes_qs = student_passes_qs.filter(enrollment__section_id__in=dept_sec_ids)
         student_passes_today = list(student_passes_qs.order_by("-issued_at")[:20])
         if len(student_passes_today) < 20:
             unread_count += sum(
@@ -530,6 +561,12 @@ def _collect_geofence_and_cutting_notifications(
             "enrollment__student",
             "class_period__subject",
         )
+        if is_department_head(user) and own_teacher is not None:
+            dh_t_ids = get_dept_head_teacher_ids(own_teacher)
+            dh_s_ids = get_dept_head_section_ids(own_teacher)
+            open_incidents_qs = open_incidents_qs.filter(
+                Q(teacher_id__in=dh_t_ids) | Q(enrollment__section_id__in=dh_s_ids)
+            )
         open_incidents = list(open_incidents_qs.order_by("-detected_at")[:25])
         if len(open_incidents) < 25:
             geofence_unread += sum(
@@ -689,7 +726,9 @@ def _collect_geofence_and_cutting_notifications(
 
 def _collect_sardo_impact_notifications(
     *,
+    user,
     leader: bool,
+    own_teacher,
     seen_map: dict[str, datetime],
     today,
 ) -> tuple[int, list[dict]]:
@@ -698,14 +737,15 @@ def _collect_sardo_impact_notifications(
 
     window_start = today - timedelta(days=30)
     window_start_dt, _ = local_day_bounds(window_start)
-    enr_ids = list(
-        Enrollment.objects.filter(
-            status__in=ACTIVE_ENROLLMENT_STATUSES,
-            student__is_active=True,
-            section__is_active=True,
-            section__school_year__is_active=True,
-        ).values_list("id", flat=True)
+    enr_qs = Enrollment.objects.filter(
+        status__in=ACTIVE_ENROLLMENT_STATUSES,
+        student__is_active=True,
+        section__is_active=True,
+        section__school_year__is_active=True,
     )
+    if is_department_head(user) and own_teacher is not None:
+        enr_qs = enr_qs.filter(section_id__in=get_dept_head_section_ids(own_teacher))
+    enr_ids = list(enr_qs.values_list("id", flat=True))
     if not enr_ids:
         return 0, []
 
@@ -753,6 +793,8 @@ def _collect_sardo_impact_notifications(
     items: list[dict] = []
     at_risk_rows: list[tuple[int, datetime, int, bool, int, int]] = []
 
+    from apps.reports.query_selectors.risk_and_incidents import compute_sardo_score_and_tier
+
     for enr_id in candidate_ids:
         drow = daily_stats.get(enr_id, {})
         crow = cutting_stats.get(enr_id, {})
@@ -761,10 +803,14 @@ def _collect_sardo_impact_notifications(
         lates = int(drow.get("lates") or 0)
         cutting = int(crow.get("cnt") or 0)
         m_lates = int(mrow.get("cnt") or 0)
-        score = min(100, (absences * 15) + (cutting * 20) + (lates * 5) + (m_lates * 3))
-        if score < 20:
+        score, tier, is_crit = compute_sardo_score_and_tier(
+            absences=absences,
+            cutting=cutting,
+            lates=lates,
+            morning_lates=m_lates,
+        )
+        if tier is None:
             continue
-        is_crit = absences >= 5 or cutting >= 3 or score >= 60
         ts_candidates = [
             t
             for t in (
@@ -899,6 +945,77 @@ def _collect_school_notices(
     return unread_count, items
 
 
+def _collect_feedback_notifications(
+    *,
+    user,
+    seen_map: dict[str, datetime],
+    recent_cutoff: datetime,
+) -> tuple[int, list[dict]]:
+    unread_count = 0
+    items: list[dict] = []
+
+    if is_admin_or_principal(user):
+        new_feedback = list(
+            SystemFeedback.objects.select_related("submitted_by")
+            .filter(status="NEW", created_at__gte=recent_cutoff)
+            .exclude(submitted_by=user)
+            .order_by("-created_at")[:10]
+        )
+        for fb in new_feedback:
+            ev_dt = fb.created_at
+            seen = not _is_unread(seen_map, "dashboard", ev_dt)
+            if not seen:
+                unread_count += 1
+            sender = (
+                f"{getattr(fb.submitted_by, 'first_name', '')} {getattr(fb.submitted_by, 'last_name', '')}".strip()
+                or getattr(fb.submitted_by, "username", "Staff")
+            )
+            items.append(
+                _make_item(
+                    item_id=f"feedback-new-{fb.id}",
+                    category="dashboard",
+                    kind="NOTICE",
+                    severity="info",
+                    title=f"New Staff Feedback: {fb.subject[:70]}",
+                    message=f"Sent by {sender} ({fb.get_category_display()}). Open About & Feedback to review.",
+                    created_at=ev_dt,
+                    is_seen=seen,
+                )
+            )
+
+    reviewed_mine = list(
+        SystemFeedback.objects.select_related("reviewed_by")
+        .filter(
+            submitted_by=user,
+            reviewed_at__isnull=False,
+            reviewed_at__gte=recent_cutoff,
+        )
+        .exclude(status="NEW", admin_reply="")
+        .order_by("-reviewed_at")[:8]
+    )
+    for fb in reviewed_mine:
+        ev_dt = fb.reviewed_at or fb.updated_at
+        seen = not _is_unread(seen_map, "dashboard", ev_dt)
+        if not seen:
+            unread_count += 1
+        status_txt = fb.get_status_display()
+        reply_snippet = f" Reply: {fb.admin_reply[:90]}" if fb.admin_reply else ""
+        items.append(
+            _make_item(
+                item_id=f"feedback-reply-{fb.id}",
+                category="dashboard",
+                kind="NOTICE",
+                severity="success" if fb.status == "RESOLVED" else "info",
+                title=f"Feedback {status_txt}: {fb.subject[:65]}",
+                message=f"Your feedback status is now {status_txt}.{reply_snippet}",
+                created_at=ev_dt,
+                is_seen=seen,
+            )
+        )
+
+    return unread_count, items
+
+
 def _compute_user_notifications_payload(user) -> dict:
     """Compute live role-scoped unread badge counts and recent notification items for the user."""
     now = timezone.now()
@@ -945,7 +1062,9 @@ def _compute_user_notifications_payload(user) -> dict:
         recent_cutoff=recent_cutoff,
     )
     impact_unread, impact_items = _collect_sardo_impact_notifications(
+        user=user,
         leader=leader,
+        own_teacher=own_teacher,
         seen_map=seen_map,
         today=today,
     )
@@ -958,6 +1077,11 @@ def _compute_user_notifications_payload(user) -> dict:
         seen_map=seen_map,
         today=today,
     )
+    feedback_unread, feedback_items = _collect_feedback_notifications(
+        user=user,
+        seen_map=seen_map,
+        recent_cutoff=recent_cutoff,
+    )
 
     raw_counts = {
         "dtr": dtr_unread,
@@ -966,12 +1090,20 @@ def _compute_user_notifications_payload(user) -> dict:
         "advisory-monitor": cutting_unread,
         "impact": impact_unread,
         "users": users_unread,
-        "dashboard": dashboard_unread,
+        "dashboard": dashboard_unread + feedback_unread,
     }
     badges = {k: v for k, v in raw_counts.items() if v > 0}
     total_unread = sum(badges.values())
 
-    all_items = dtr_items + passes_items + geo_items + impact_items + users_items + notice_items
+    all_items = (
+        dtr_items
+        + passes_items
+        + geo_items
+        + impact_items
+        + users_items
+        + notice_items
+        + feedback_items
+    )
     unread_items = [it for it in all_items if not it["is_seen"]]
     seen_items = [it for it in all_items if it["is_seen"]]
 

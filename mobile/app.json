@@ -1,7 +1,8 @@
 {
   "expo": {
     "name": "AttendSure",
-    "slug": "attendsure-mobile",
+    "slug": "attendsure-mobile-app",
+    "owner": "ramsy1002",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -9,10 +10,13 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.attendsure.mobile",
+      "buildNumber": "1",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSLocationWhenInUseUsageDescription": "AttendSure uses your location to verify presence inside campus boundaries for verified attendance records.",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "AttendSure uses background location during school hours to maintain verified campus presence.",
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "NSLocationWhenInUseUsageDescription": "AttendSure uses your location to verify presence inside the school campus boundary for attendance records.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "AttendSure checks your campus location while you are on duty, even when the app is minimized, closed, or offline.",
         "NSCameraUsageDescription": "AttendSure uses the camera to scan official student QR ID cards and capture profile or excuse letter photos.",
         "NSPhotoLibraryUsageDescription": "AttendSure accesses your photo library so you can choose a profile photo, school seal, or supporting proof image.",
         "NSFaceIDUsageDescription": "AttendSure uses your phone's built-in biometric sensor to verify your identity for daily campus check-in.",
@@ -27,6 +31,7 @@
       }
     },
     "android": {
+      "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#F4F7FB"
@@ -44,7 +49,6 @@
         "android.permission.VIBRATE",
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT",
-        "android.permission.RECORD_AUDIO",
         "android.permission.POST_NOTIFICATIONS"
       ]
     },
@@ -65,7 +69,7 @@
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "AttendSure checks your campus boundary while you are on duty, even when your screen is locked.",
+          "locationAlwaysAndWhenInUsePermission": "AttendSure checks your campus location while you are on duty, even when the app is minimized, closed, or offline.",
           "locationWhenInUsePermission": "AttendSure uses your location to verify campus check-ins.",
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": true,
@@ -84,11 +88,25 @@
             "image": "./assets/splash-icon-dark.png"
           }
         }
-      ]
+      ],
+      "expo-sqlite",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
+        }
+      ],
+      "expo-asset",
+      "expo-image",
+      "expo-secure-store",
+      "expo-status-bar"
     ],
     "extra": {
       "eas": {
-        "projectId": "65172a2a-3bc4-4676-a9a2-31b7b7bd7c28"
+        "projectId": "5b0c13cb-7766-4c44-852d-f632bcaaafa8"
       }
     }
   }

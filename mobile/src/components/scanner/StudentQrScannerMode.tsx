@@ -11,8 +11,8 @@ import {
   View,
 } from 'react-native';
 import { CameraView, type BarcodeScanningResult } from 'expo-camera';
-import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
+import { CachedImage } from '../common/CachedImage';
 import { useThemeMode } from '../../context/ThemeContext';
 import { SCANNER_OVERLAY_COLORS, type ThemePalette } from '../../constants/theme';
 import { getInitials } from '../../utils/helpers';
@@ -50,6 +50,9 @@ interface StudentQrScannerModeProps {
   classes: ClassOption[];
   selectedPeriodKey: string | null;
   onSelectPeriod: (periodKey: string) => void;
+  canSwitchScope?: boolean;
+  scannerScope?: 'MY_CLASSES' | 'ALL_CLASSES';
+  onChangeScope?: (nextScope: 'MY_CLASSES' | 'ALL_CLASSES') => void;
   queuedQrCount: number;
   syncingQr: boolean;
   onSyncQueuedScans: () => void;
@@ -67,6 +70,9 @@ export const StudentQrScannerMode: React.FC<StudentQrScannerModeProps> = ({
   classes,
   selectedPeriodKey,
   onSelectPeriod,
+  canSwitchScope = false,
+  scannerScope = 'MY_CLASSES',
+  onChangeScope,
   queuedQrCount,
   syncingQr,
   onSyncQueuedScans,
@@ -86,6 +92,29 @@ export const StudentQrScannerMode: React.FC<StudentQrScannerModeProps> = ({
     <View style={[styles.body, { paddingBottom: Math.max(bottomInset, 12) + 92 }]}>
       {/* Class Period Pills + Offline Queue Sync */}
       <View style={{ gap: 8, flexShrink: 0 }}>
+        {canSwitchScope && onChangeScope && (
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {(['MY_CLASSES', 'ALL_CLASSES'] as const).map((scopeOpt) => {
+              const active = scannerScope === scopeOpt;
+              return (
+                <TouchableOpacity
+                  key={scopeOpt}
+                  style={[
+                    styles.periodPill,
+                    { flex: 1, minHeight: 32, paddingVertical: 5 },
+                    active && styles.periodPillActive,
+                  ]}
+                  onPress={() => onChangeScope(scopeOpt)}
+                >
+                  <Text style={[styles.periodPillText, active && styles.periodPillTextActive]}>
+                    {scopeOpt === 'MY_CLASSES' ? 'My Classes' : 'All Classes'}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -95,7 +124,9 @@ export const StudentQrScannerMode: React.FC<StudentQrScannerModeProps> = ({
           {classes.length === 0 ? (
             <View style={styles.periodPill}>
               <Text style={styles.periodPillText}>
-                No class periods scheduled yet — check Academic Setup
+                {canSwitchScope && scannerScope === 'MY_CLASSES'
+                  ? 'No personal classes assigned — tap All Classes to oversee school sections'
+                  : 'No assigned class periods scheduled yet — check with your school admin'}
               </Text>
             </View>
           ) : (
@@ -227,11 +258,11 @@ export const StudentQrScannerMode: React.FC<StudentQrScannerModeProps> = ({
             ]}
           >
             {lastScan.photoUrl && !scanPhotoFailed ? (
-              <Image
-                source={{ uri: lastScan.photoUrl }}
+              <CachedImage
+                uri={lastScan.photoUrl}
+                scope="private"
                 style={styles.studentPhotoImg}
                 contentFit="cover"
-                cachePolicy="memory-disk"
                 onError={onScanPhotoError}
               />
             ) : lastScan.ok ? (

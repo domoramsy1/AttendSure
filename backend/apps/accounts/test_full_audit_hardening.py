@@ -427,6 +427,9 @@ class FullAuditHardeningRegressionTests(APITestCase):
 
     def test_silent_teacher_signal_lost_not_duplicated_after_excused_resolution(self):
         today = timezone.localdate()
+        # Ensure test runs against a school weekday (Mon-Fri) even when executed on weekends
+        if today.weekday() >= 5:
+            today = today - timedelta(days=today.weekday() - 4)
         tz = timezone.get_current_timezone()
         t_in = timezone.make_aware(datetime.combine(today, time(7, 30)), tz)
         TeacherDailyAttendance.objects.create(

@@ -6,7 +6,7 @@ import io
 import json
 import os
 import tempfile
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -225,7 +225,7 @@ class UnifiedExportsAndDmosLogosTests(TestCase):
 
         LoafingIncident.objects.create(
             teacher=self.teacher,
-            incident_type="OUTSIDE_CAMPUS",
+            incident_type="TEACHER_OUTSIDE_GEOFENCE",
             status="OPEN",
             detected_at=timezone.now(),
             remarks="Exited campus during duty hours",
@@ -760,6 +760,14 @@ class ExportCachingAndIsolationTests(TestCase):
 
         # 3. Attendance mutation invalidates SF2 export immediately
         today = timezone.localdate()
+        # Pick a guaranteed school weekday in the current month so SF2 counts it even on weekends
+        if today.weekday() >= 5:
+            candidate_back = today - timedelta(days=today.weekday() - 4)
+            today = (
+                candidate_back
+                if candidate_back.month == today.month
+                else today + timedelta(days=7 - today.weekday())
+            )
         sf2_url = (
             f"/api/v1/reports/export/?report_type=SF2&section_id={self.section_a.id}"
             f"&month={today.strftime('%B')}&year={today.year}&export_format=json"

@@ -93,11 +93,17 @@ class CampusSecurityHardeningTests(APITestCase):
         self._ts_offset = 0
 
     def _checkin_payload(self, **overrides) -> dict:
+        from common.device_crypto import issue_checkin_challenge_nonce
+
         self._ts_offset += 1
         action = str(overrides.get("action", "TIME_IN")).upper()
         device_id = str(overrides.get("device_id", "PHONE-SEC-001"))
         ts_ms = overrides.get("biometric_timestamp_ms", int(time_module.time() * 1000) + self._ts_offset)
-        nonce = overrides.get("biometric_nonce")
+        nonce = (
+            overrides["biometric_nonce"]
+            if "biometric_nonce" in overrides
+            else issue_checkin_challenge_nonce(self.teacher.id)
+        )
         priv = overrides.pop("_private_key", self.priv_key)
         pub_hex = overrides.get("biometric_public_key", self.pub_key_hex)
         key_id = overrides.get("biometric_key_id", self.key_id)
@@ -128,6 +134,7 @@ class CampusSecurityHardeningTests(APITestCase):
             "biometric_public_key": pub_hex,
             "biometric_key_algorithm": "ED25519",
             "biometric_signature": sig,
+            "biometric_nonce": nonce,
             "biometric_timestamp_ms": ts_ms,
         }
         payload.update(overrides)
@@ -1464,12 +1471,14 @@ class TelemetryAuditPushAndOnboardingTests(APITestCase):
 
             # 2. Unapproved locator slip does NOT allow outside-campus Time In (403 OUTSIDE_CAMPUS)
             ts_ms = int(time_module.time() * 1000)
+            nonce_out = issue_checkin_challenge_nonce(self.teacher.id)
             sig_out = sign_checkin_payload_ed25519(
                 private_key=priv_key,
                 user_id=self.teacher_user.id,
                 device_id=device_id,
                 timestamp_ms=ts_ms,
                 action="TIME_IN",
+                nonce=nonce_out,
             )
             outside_checkin = self.client.post(
                 "/api/v1/campus/check-in/",
@@ -1483,6 +1492,7 @@ class TelemetryAuditPushAndOnboardingTests(APITestCase):
                     "biometric_public_key": pub_hex,
                     "biometric_key_algorithm": "ED25519",
                     "biometric_signature": sig_out,
+                    "biometric_nonce": nonce_out,
                     "biometric_timestamp_ms": ts_ms,
                 },
                 format="json",
@@ -1828,10 +1838,16 @@ class TelemetryAuditPushAndOnboardingTests(APITestCase):
             first_name="Elena",
             last_name="Head",
         )
+        from apps.accounts.models import Department
+        dept_math, _ = Department.objects.get_or_create(code="MATH", defaults={"name": "Mathematics"})
+        self.teacher.department = dept_math
+        self.teacher.save(update_fields=["department"])
+
         UserProfile.objects.create(user=dept_head_user, role="DEPT_HEAD")
         dept_head_profile = TeacherProfile.objects.create(
             user=dept_head_user,
             employee_id="EMP-MANUAL-DH",
+            department=dept_math,
             can_handle_classes=False,
         )
 
@@ -1946,12 +1962,14 @@ class TelemetryAuditPushAndOnboardingTests(APITestCase):
         self.assertIsNotNone(att.time_out)
         self.assertEqual(timezone.localtime(att.time_out).strftime("%H:%M"), "17:00")
 
-        # Approved request can no longer be cancelled (409)
+        # Non-owner leader cannot DELETE another teacher's manual time log (403); must approve/reject
+        leader_delete_blocked = self.client.delete(f"/api/v1/campus/manual-time-logs/{req_id}/")
+        self.assertEqual(leader_delete_blocked.status_code, 403)
+
+        # Owner also cannot cancel an already-approved request (409)
+        self.client.force_authenticate(user=self.teacher_user)
         cancel_approved = self.client.delete(f"/api/v1/campus/manual-time-logs/{req_id}/")
         self.assertEqual(cancel_approved.status_code, 409)
-
-        # DTR now reflects Departure 05:00 PM and unlocks TOTAL (07:30 -> 08:30 = 1h 0m undertime)
-        self.client.force_authenticate(user=self.teacher_user)
         dtr_after = self.client.get(
             "/api/v1/reports/dtr/",
             {"month": target_day.month, "year": target_day.year},
@@ -2153,11 +2171,13 @@ class TelemetryAuditPushAndOnboardingTests(APITestCase):
 
         # Replay using raw 64-byte IEEE P1363 encoding of the SAME signature (without nonce) is blocked
         ts_ms_no_nonce = int(time_module.time() * 1000) + 10
+        nonce_ec_2 = issue_checkin_challenge_nonce(self.teacher.id)
         msg2 = build_checkin_signing_message(
             user_id=self.teacher_user.id,
             device_id="ECDSA-PHONE-1",
             timestamp_ms=ts_ms_no_nonce,
             action="TIME_OUT",
+            nonce=nonce_ec_2,
         )
         der_sig2 = ec_priv.sign(msg2, ec.ECDSA(hashes.SHA256()))
         r2, s2 = decode_dss_signature(der_sig2)
@@ -2175,6 +2195,7 @@ class TelemetryAuditPushAndOnboardingTests(APITestCase):
                 "biometric_public_key": pub_spki_b64,
                 "biometric_key_algorithm": "ECDSA_P256",
                 "biometric_signature": der_sig2.hex(),
+                "biometric_nonce": nonce_ec_2,
                 "biometric_timestamp_ms": ts_ms_no_nonce,
             },
             format="json",
@@ -2194,6 +2215,7 @@ class TelemetryAuditPushAndOnboardingTests(APITestCase):
                 "biometric_public_key": pub_spki_b64,
                 "biometric_key_algorithm": "ECDSA_P256",
                 "biometric_signature": raw_64_sig2.hex(),
+                "biometric_nonce": nonce_ec_2,
                 "biometric_timestamp_ms": ts_ms_no_nonce,
             },
             format="json",

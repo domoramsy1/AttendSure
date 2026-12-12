@@ -231,10 +231,11 @@ export const MyAttendanceHistoryScreen: React.FC = () => {
       />
 
       <View style={[ui.card, { marginBottom: 0, gap: 10 }]}>
-        <View style={ui.rowBetween}>
+        <View style={{ gap: 8 }}>
           <Text style={ui.label}>EXPORT OR PRINT FULL HISTORY</Text>
           <MobileExportBar
             compact
+            fullWidth
             onPrint={() => void handleExportHistory('print')}
             onExport={(fmt) => void handleExportHistory(fmt)}
             loadingFormat={exportingFormat}

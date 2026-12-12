@@ -1,0 +1,24 @@
+# Exclude non-mobile monorepo folders & local artifacts from Expo EAS Build archives
+.git/
+backend/
+web/
+docs/
+docs_pdf/
+deploy/
+scripts/
+*.pdf
+*.exe
+*.zip
+*.ps1
+*.bat
+*.sh
+mobile/node_modules/
+mobile/.expo/
+mobile/.env
+mobile/.env.local
+mobile/.claude/
+mobile/.vscode/
+mobile/android/
+mobile/ios/
+mobile/release/
+web/release/

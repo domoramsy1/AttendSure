@@ -5,10 +5,10 @@ from datetime import time as dt_time
 from decimal import Decimal
 from django.conf import settings
 from django.db import models
-from django.db.models import UniqueConstraint
+from django.db.models import CheckConstraint, Q, UniqueConstraint
 from django.utils import timezone
 
-from common.gps import calculate_distance_meters
+from common.gps import MAX_INDOOR_DRIFT_BUFFER_METERS, calculate_distance_meters
 
 TEACHER_ATTENDANCE_STATUS_CHOICES = [
     ("ON_TIME", "On Time"),
@@ -42,6 +42,7 @@ NETWORK_TYPE_CHOICES = [
 APP_STATE_CHOICES = [
     ("ACTIVE", "App Open"),
     ("BACKGROUND", "Sleeping / Background"),
+    ("CLOSED", "App Closed"),
     ("UNKNOWN", "Unknown"),
 ]
 
@@ -133,6 +134,7 @@ class TeacherLocationPing(models.Model):
     """
 
     id = models.BigAutoField(primary_key=True)
+    client_ping_uuid = models.UUIDField(unique=True, null=True, blank=True)
     teacher = models.ForeignKey(
         "accounts.TeacherProfile",
         on_delete=models.CASCADE,
@@ -171,6 +173,7 @@ class TeacherLocationPing(models.Model):
         ordering = ["-recorded_at"]
         indexes = [
             models.Index(fields=["teacher", "-recorded_at"], name="idx_ping_teacher_rec"),
+            models.Index(fields=["teacher", "-recorded_at", "-id"], name="idx_ping_teacher_rec_id"),
             models.Index(fields=["zone_status", "-recorded_at"], name="idx_ping_zone_rec"),
         ]
 
@@ -191,7 +194,7 @@ class TeacherLocationPing(models.Model):
         if self.zone_status == "INSIDE":
             return True
         if self.boundary_id and self.boundary:
-            drift = min(max(float(self.accuracy_meters or 0.0), 0.0), 35.0)
+            drift = min(max(float(self.accuracy_meters or 0.0), 0.0), MAX_INDOOR_DRIFT_BUFFER_METERS)
             return self.distance_meters <= (self.boundary.radius_meters + drift)
         return False
 
@@ -259,9 +262,19 @@ class LoafingIncident(models.Model):
     class Meta:
         db_table = "loafing_incidents"
         ordering = ["-detected_at"]
+        constraints = [
+            CheckConstraint(
+                condition=Q(
+                    incident_type__in=[choice[0] for choice in LOAFING_INCIDENT_TYPE_CHOICES]
+                ),
+                name="ck_loafing_incident_type_valid",
+            ),
+        ]
         indexes = [
             models.Index(fields=["status", "-detected_at"], name="idx_loaf_status_det"),
             models.Index(fields=["incident_type", "-detected_at"], name="idx_loaf_type_det"),
+            models.Index(fields=["incident_type", "status", "-detected_at"], name="idx_loaf_type_status_det"),
+            models.Index(fields=["enrollment", "incident_type", "-detected_at"], name="idx_loaf_enr_type_det"),
         ]
 
     @property

@@ -15,6 +15,20 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
+
+def _load_app_version() -> str:
+    version_file = BASE_DIR.parent / "VERSION"
+    try:
+        raw = version_file.read_text(encoding="utf-8").strip()
+        if raw:
+            return raw
+    except OSError:
+        pass
+    return "1.0.0"
+
+
+APP_VERSION = _load_app_version()
+
 DEBUG = os.getenv("DEBUG", "False").strip().lower() in ("true", "1", "yes")
 SECRET_KEY = os.getenv("SECRET_KEY")
 
@@ -66,10 +80,14 @@ ALLOW_LOCAL_LAN_ACCESS = os.getenv("ALLOW_LOCAL_LAN_ACCESS", "True").strip().low
     "1",
     "yes",
 )
-ALLOW_CLOUDFLARE_QUICK_TUNNEL = os.getenv(
-    "ALLOW_CLOUDFLARE_QUICK_TUNNEL",
-    "True" if (DEBUG or "test" in sys.argv) else "False",
-).strip().lower() in ("true", "1", "yes")
+ALLOW_CLOUDFLARE_QUICK_TUNNEL = (
+    "test" in sys.argv
+    or os.getenv(
+        "ALLOW_CLOUDFLARE_QUICK_TUNNEL",
+        "True" if DEBUG else "False",
+    ).strip().lower()
+    in ("true", "1", "yes")
+)
 
 _DESKTOP_APP_ORIGIN = "app://attendsure"
 
@@ -247,6 +265,9 @@ else:
         "default": {
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
             "LOCATION": "attendsure-local-cache",
+            "OPTIONS": {
+                "MAX_ENTRIES": 5000,
+            },
         }
     }
 
@@ -282,10 +303,14 @@ REST_FRAMEWORK = {
         "gps_ping": "120/minute",
     },
 }
+if not DEBUG:
+    REST_FRAMEWORK["DEFAULT_RENDERER_CLASSES"] = [
+        "rest_framework.renderers.JSONRenderer",
+    ]
 
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=30),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
 }
@@ -488,6 +513,10 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
 

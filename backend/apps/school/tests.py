@@ -544,9 +544,21 @@ class AcademicConflictAndAvailabilityTests(APITestCase):
         self.assertEqual(created.data["scheduled_subjects_count"], 2)
         self.assertEqual(created.data["section_display_label"], "Grade 7 - Newton")
 
-        # Verify student automatically appears in all scheduled periods' class lists
-        classes = get_assigned_classes_with_class_lists(user=self.teacher_1_user)
-        newton_classes = [c for c in classes if c["section_id"] == self.section_newton.id]
+        # Verify student automatically appears in each teacher's assigned period class list (strict per-teacher scope)
+        t1_classes = get_assigned_classes_with_class_lists(user=self.teacher_1_user)
+        t1_newton = [c for c in t1_classes if c["section_id"] == self.section_newton.id]
+        self.assertEqual(len(t1_newton), 1)
+        self.assertEqual(t1_newton[0]["subject_code"], "MATH7")
+        self.assertIn("127901269801", [st["lrn"] for st in t1_newton[0]["students"]])
+
+        t2_classes = get_assigned_classes_with_class_lists(user=self.teacher_2_user)
+        t2_newton = [c for c in t2_classes if c["section_id"] == self.section_newton.id]
+        self.assertEqual(len(t2_newton), 1)
+        self.assertEqual(t2_newton[0]["subject_code"], "ENG7")
+        self.assertIn("127901269801", [st["lrn"] for st in t2_newton[0]["students"]])
+
+        all_classes = get_assigned_classes_with_class_lists(user=self.admin_user, view_all=True)
+        newton_classes = [c for c in all_classes if c["section_id"] == self.section_newton.id]
         self.assertEqual(len(newton_classes), 2)
         for cls in newton_classes:
             lrns = [st["lrn"] for st in cls["students"]]

@@ -3,11 +3,14 @@
 
 import time as time_module
 
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models.functions import TruncHour
 from django.utils import timezone
 
 from apps.accounts.models import TeacherProfile, UserProfile
 from apps.accounts.selectors import (
+    get_dept_head_section_ids,
+    get_dept_head_teacher_ids,
     get_teacher_enrollment_ids,
     resolve_teacher_for_user,
 )
@@ -20,10 +23,10 @@ from apps.campus.models import (
 )
 from apps.school.models import Section
 from apps.school.selectors import format_section_label
-from apps.students.models import ACTIVE_ENROLLMENT_STATUSES, Student
+from apps.students.models import ACTIVE_ENROLLMENT_STATUSES, Enrollment, Student
 from common.cache_utils import get_cache_version, get_or_compute_cached, request_cache_host
 from common.media import build_media_url
-from common.permissions import is_school_leader
+from common.permissions import is_admin_or_principal, is_department_head, is_school_leader
 from common.time_utils import format_time_12h, local_day_bounds
 
 
@@ -37,10 +40,7 @@ def get_live_on_duty_teacher_ids(*, today=None, teacher_id: int | None = None) -
     target_day = today or timezone.localdate()
     day_start, day_end = local_day_bounds(target_day)
 
-    timed_out_qs = TeacherDailyAttendance.objects.filter(
-        attendance_date=target_day,
-        time_out__isnull=False,
-    )
+    daily_qs = TeacherDailyAttendance.objects.filter(attendance_date=target_day)
     signal_lost_qs = LoafingIncident.objects.filter(
         incident_type="TEACHER_SIGNAL_LOST",
         status="OPEN",
@@ -48,24 +48,24 @@ def get_live_on_duty_teacher_ids(*, today=None, teacher_id: int | None = None) -
         detected_at__lt=day_end,
         teacher_id__isnull=False,
     )
-    checked_in_qs = TeacherDailyAttendance.objects.filter(
-        attendance_date=target_day,
-        time_in__isnull=False,
-        time_out__isnull=True,
-        teacher__user__is_active=True,
-    )
     teachers_qs = TeacherProfile.objects.filter(user__is_active=True)
 
     if teacher_id is not None:
-        timed_out_qs = timed_out_qs.filter(teacher_id=teacher_id)
+        daily_qs = daily_qs.filter(teacher_id=teacher_id)
         signal_lost_qs = signal_lost_qs.filter(teacher_id=teacher_id)
-        checked_in_qs = checked_in_qs.filter(teacher_id=teacher_id)
         teachers_qs = teachers_qs.filter(id=teacher_id)
 
-    excluded_ids = set(timed_out_qs.values_list("teacher_id", flat=True)) | set(
-        signal_lost_qs.values_list("teacher_id", flat=True)
-    )
-    checked_in_ids = set(checked_in_qs.values_list("teacher_id", flat=True))
+    timed_out_ids: set[int] = set()
+    checked_in_ids: set[int] = set()
+    for tid, has_in, has_out, is_active in daily_qs.values_list(
+        "teacher_id", "time_in", "time_out", "teacher__user__is_active"
+    ):
+        if has_out is not None:
+            timed_out_ids.add(tid)
+        elif has_in is not None and is_active:
+            checked_in_ids.add(tid)
+
+    excluded_ids = timed_out_ids | set(signal_lost_qs.values_list("teacher_id", flat=True))
 
     latest_ping_subquery = Subquery(
         TeacherLocationPing.objects.filter(
@@ -86,19 +86,19 @@ def get_live_on_duty_teacher_ids(*, today=None, teacher_id: int | None = None) -
 
 def get_dashboard_overview(*, user, request=None) -> dict:
     started = time_module.perf_counter()
-    leader = is_school_leader(user)
+    exec_leader = is_admin_or_principal(user)
     today = timezone.localdate()
     ver_att = get_cache_version("attendance")
     ver_campus = get_cache_version("campus")
     ver_school = get_cache_version("school")
     host_key = request_cache_host(request)
-    scope_part = "leader" if leader else f"teacher:{user.id}"
+    scope_part = "leader" if exec_leader else f"teacher:{user.id}"
     cache_key = (
         f"dashboard:{scope_part}:a{ver_att}:c{ver_campus}:s{ver_school}:{today}:{host_key}"
     )
 
     def _compute() -> dict:
-        return _compute_dashboard_overview(user=user, leader=leader, request=request, started=started)
+        return _compute_dashboard_overview(user=user, leader=exec_leader, request=request, started=started)
 
     cached = get_or_compute_cached(cache_key, _compute, timeout=15)
     result = dict(cached)
@@ -112,8 +112,9 @@ def _compute_dashboard_overview(*, user, leader: bool, request=None, started: fl
     today = timezone.localdate()
     today_start, today_end = local_day_bounds(today)
     now = timezone.now()
+    dept_head = is_department_head(user)
 
-    if leader:
+    if leader and not dept_head:
         total_students = Student.objects.filter(is_active=True).count()
         present_ids = set(
             DailyAttendance.objects.filter(
@@ -147,6 +148,56 @@ def _compute_dashboard_overview(*, user, leader: bool, request=None, started: fl
             .count()
         )
         recent_qs = ClassAttendance.objects.filter(attendance_date=today)
+    elif dept_head:
+        teacher = resolve_teacher_for_user(user)
+        dept_teacher_ids = get_dept_head_teacher_ids(teacher)
+        dept_sec_ids = get_dept_head_section_ids(teacher)
+        enrollment_ids = set(
+            Enrollment.objects.filter(
+                section_id__in=dept_sec_ids,
+                status__in=ACTIVE_ENROLLMENT_STATUSES,
+                student__is_active=True,
+            ).values_list("id", flat=True)
+        )
+        total_students = len(enrollment_ids)
+        present_ids = set(
+            DailyAttendance.objects.filter(
+                attendance_date=today,
+                enrollment_id__in=enrollment_ids,
+                status__in=["PRESENT", "LATE"],
+                enrollment__student__is_active=True,
+            ).values_list("enrollment__student_id", flat=True)
+        )
+        cutting_count = (
+            LoafingIncident.objects.filter(
+                incident_type="STUDENT_CUTTING_CLASS",
+                enrollment_id__in=enrollment_ids,
+                detected_at__gte=today_start,
+                detected_at__lt=today_end,
+            )
+            .exclude(status__in=["EXCUSED", "RETURNED"])
+            .values("enrollment_id")
+            .distinct()
+            .count()
+        )
+        open_loafing_incidents = (
+            LoafingIncident.objects.filter(status="OPEN")
+            .filter(Q(teacher_id__in=dept_teacher_ids) | Q(enrollment_id__in=enrollment_ids))
+            .count()
+        )
+        total_teachers = len(dept_teacher_ids)
+        teachers_on_duty = len(get_live_on_duty_teacher_ids(today=today) & dept_teacher_ids)
+        active_exit_passes = (
+            ExitPass.objects.filter(
+                is_cancelled=False, returned_at__isnull=True, valid_until__gte=now
+            )
+            .exclude(pass_scope="TEACHER", is_approved=False)
+            .filter(Q(teacher_id__in=dept_teacher_ids) | Q(enrollment_id__in=enrollment_ids))
+            .count()
+        )
+        recent_qs = ClassAttendance.objects.filter(
+            attendance_date=today, enrollment_id__in=enrollment_ids
+        )
     else:
         teacher = resolve_teacher_for_user(user)
         enrollment_ids = get_teacher_enrollment_ids(teacher)
@@ -199,10 +250,18 @@ def _compute_dashboard_overview(*, user, leader: bool, request=None, started: fl
         )
 
     hour_map: dict[int, int] = {}
-    for scanned_ts in recent_qs.values_list("scanned_at", flat=True):
-        if scanned_ts is not None:
-            local_hr = timezone.localtime(scanned_ts).hour
-            hour_map[local_hr] = hour_map.get(local_hr, 0) + 1
+    local_tz = timezone.get_current_timezone()
+    hourly_rows = (
+        recent_qs.exclude(scanned_at__isnull=True)
+        .annotate(local_hour=TruncHour("scanned_at", tzinfo=local_tz))
+        .values("local_hour")
+        .annotate(cnt=Count("id"))
+    )
+    for row in hourly_rows:
+        hr_dt = row.get("local_hour")
+        if hr_dt is not None:
+            local_hr = timezone.localtime(hr_dt, local_tz).hour if timezone.is_aware(hr_dt) else hr_dt.hour
+            hour_map[local_hr] = hour_map.get(local_hr, 0) + int(row.get("cnt") or 0)
     peak = max(hour_map.values(), default=1) or 1
     hourly_scans = [
         {

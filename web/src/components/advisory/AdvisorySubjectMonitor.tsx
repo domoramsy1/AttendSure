@@ -13,6 +13,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useSchool } from '../../context/SchoolContext';
 import { sanitizeText } from '../../theme/tokens';
 import { getManilaDateString, getServerNow } from '../../utils/timeFormat';
+import { getCurrentUserFromStorage, isSchoolLeader } from '../../utils/permissions';
 import { exportStructuredDocument } from '../../utils/reportExporters';
 import type { CanonicalExportFormat } from '../../utils/downloadExport';
 import { ProfileAvatar } from '../common/ProfileAvatar';
@@ -91,6 +92,13 @@ export const AdvisorySubjectMonitor: React.FC = () => {
   const [filterMode, setFilterMode] = useState<MatrixFilterMode>('ALL');
 
   const [hasAdvisoryClass, setHasAdvisoryClass] = useState<boolean>(() => Boolean(warmData?.has_advisory_class));
+  const [canViewAllSections, setCanViewAllSections] = useState<boolean>(() =>
+    Boolean(warmData?.can_view_all_sections ?? isSchoolLeader(getCurrentUserFromStorage()))
+  );
+  const [advisoryScope, setAdvisoryScope] = useState<'MY_ADVISORY' | 'ALL_SECTIONS'>('MY_ADVISORY');
+  const [emptyMessage, setEmptyMessage] = useState<string>(
+    'You are not assigned as a homeroom class adviser for any active section.'
+  );
   const [selectedSectionId, setSelectedSectionId] = useState<number | null>(() =>
     warmData?.has_advisory_class ? warmData.section_id || null : null
   );
@@ -120,7 +128,12 @@ export const AdvisorySubjectMonitor: React.FC = () => {
   }, [selectedSectionId]);
 
   const fetchMatrixData = useCallback(
-    async (targetSectionId?: number | null, silent = false, bypassCache = false) => {
+    async (
+      targetSectionId?: number | null,
+      silent = false,
+      bypassCache = false,
+      scopeOverride?: 'MY_ADVISORY' | 'ALL_SECTIONS'
+    ) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -129,9 +142,12 @@ export const AdvisorySubjectMonitor: React.FC = () => {
       else setRefreshing(true);
       setError(null);
 
+      const activeScope = scopeOverride ?? advisoryScope;
+
       try {
-        const params: Record<string, number> = {};
+        const params: Record<string, string | number> = {};
         if (targetSectionId) params.section_id = targetSectionId;
+        if (activeScope === 'ALL_SECTIONS') params.scope = 'all';
         if (bypassCache) params.nocache = 1;
 
         const res = await apiClient.get(API_ROUTES.attendance.adviserMatrix, {
@@ -145,6 +161,12 @@ export const AdvisorySubjectMonitor: React.FC = () => {
           ? d.available_sections
           : [];
         setAvailableSections(sectionsList);
+        if (typeof d.can_view_all_sections === 'boolean') {
+          setCanViewAllSections(d.can_view_all_sections);
+        }
+        if (typeof d.empty_message === 'string' && d.empty_message.trim()) {
+          setEmptyMessage(d.empty_message.trim());
+        }
 
         if (d.has_advisory_class) {
           setHasAdvisoryClass(true);
@@ -157,6 +179,7 @@ export const AdvisorySubjectMonitor: React.FC = () => {
           setMatrix(normalizeMatrixRows(d.matrix));
         } else {
           setHasAdvisoryClass(false);
+          setSelectedSectionId(null);
           setMatrix([]);
           setSchedules([]);
         }
@@ -180,7 +203,7 @@ export const AdvisorySubjectMonitor: React.FC = () => {
         }
       }
     },
-    []
+    [advisoryScope]
   );
 
   useEffect(() => {
@@ -212,7 +235,12 @@ export const AdvisorySubjectMonitor: React.FC = () => {
     fetchMatrixData(nextSectionId, false, false);
   };
 
-  const cleanSearch = useMemo(() => sanitizeText(search, 50).toLowerCase(), [search]);
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const cleanSearch = useMemo(() => sanitizeText(debouncedSearch, 50).toLowerCase(), [debouncedSearch]);
 
   const summaryMetrics = useMemo(() => {
     const total = matrix.length;
@@ -395,26 +423,39 @@ export const AdvisorySubjectMonitor: React.FC = () => {
       >
         <Info size={36} color={tokens.textMuted} style={{ margin: '0 auto 12px', display: 'block' }} />
         <h3 style={{ fontSize: fonts.size.md, fontWeight: 800, color: tokens.textPrimary, margin: 0 }}>
-          No Assigned Class Section Found
+          No Assigned Advisory Section
         </h3>
         <p
           style={{
             fontSize: fonts.size.sm,
             color: tokens.textSecondary,
-            maxWidth: 420,
+            maxWidth: 440,
             margin: '6px auto 16px',
           }}
         >
-          Your profile is not yet assigned as a Class Adviser or subject teacher for an active
-          section. Contact your school administrator to link your schedule.
+          {emptyMessage}
         </p>
-        <button
-          type="button"
-          onClick={() => fetchMatrixData(null, false, true)}
-          style={ui.btnPrimary}
-        >
-          <RefreshCw size={14} /> Check Again
-        </button>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {canViewAllSections && advisoryScope !== 'ALL_SECTIONS' && (
+            <button
+              type="button"
+              onClick={() => {
+                setAdvisoryScope('ALL_SECTIONS');
+                void fetchMatrixData(null, false, true, 'ALL_SECTIONS');
+              }}
+              style={ui.btnPrimary}
+            >
+              <BookOpen size={14} /> View All Sections
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => fetchMatrixData(null, false, true)}
+            style={canViewAllSections && advisoryScope !== 'ALL_SECTIONS' ? ui.btnSecondary : ui.btnPrimary}
+          >
+            <RefreshCw size={14} /> Check Again
+          </button>
+        </div>
       </div>
     );
   }
@@ -493,6 +534,22 @@ export const AdvisorySubjectMonitor: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {canViewAllSections && (
+            <ControlSwitch<'MY_ADVISORY' | 'ALL_SECTIONS'>
+              options={[
+                { value: 'MY_ADVISORY', label: 'My Advisory' },
+                { value: 'ALL_SECTIONS', label: 'All Sections' },
+              ]}
+              value={advisoryScope}
+              onChange={(nextScope) => {
+                setAdvisoryScope(nextScope);
+                void fetchMatrixData(null, false, true, nextScope);
+              }}
+              size="sm"
+              ariaLabel="Advisory Scope"
+            />
+          )}
+
           <ControlSwitch<MatrixFilterMode>
             options={[
               { value: 'ALL', label: 'All Students', badge: summaryMetrics.total },
@@ -583,12 +640,12 @@ export const AdvisorySubjectMonitor: React.FC = () => {
       </div>
 
       {/* 3. Cross-Subject Attendance Matrix Table */}
-      <div style={{ ...ui.card, padding: 0, overflowX: 'auto' }}>
+      <div className="as-scroll-x" style={{ ...ui.card, padding: 0, overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: 860 }}>
           <thead>
             <tr>
               <th style={{ ...ui.th, width: 44, textAlign: 'center' }}>#</th>
-              <th style={{ ...ui.th, width: 230 }}>Student</th>
+              <th className="as-matrix-sticky-col" style={{ ...ui.th, width: 220, minWidth: 185 }}>Student</th>
               <th style={{ ...ui.th, width: 155 }}>First Scan Today</th>
               {schedules.map((sched) => (
                 <th key={sched.schedule_id} style={{ ...ui.th, textAlign: 'center', textTransform: 'none' }}>
@@ -627,7 +684,7 @@ export const AdvisorySubjectMonitor: React.FC = () => {
                     {row.number}
                   </td>
 
-                  <td style={ui.td}>
+                  <td className="as-matrix-sticky-col" style={{ ...ui.td, backgroundColor: row.cutting_count > 0 ? tokens.dangerLight : tokens.bgSurface }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <ProfileAvatar
                         photoUrl={row.photo_url}

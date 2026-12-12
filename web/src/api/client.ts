@@ -20,6 +20,11 @@ import {
   syncServerClockFromHeaders,
   syncServerClockFromMs,
 } from '../utils/timeFormat';
+import {
+  clearPrivateOfflineStore,
+  getOfflineRecord,
+  setOfflineRecord,
+} from '../utils/offlineStore';
 
 const FRESH_TTL_MS = 25_000;
 const STALE_TTL_MS = 120_000;
@@ -213,6 +218,11 @@ export const validateWebServerUrl = (rawUrl?: string | null): WebServerUrlValida
 };
 
 export const getSavedServerOverride = (): string => {
+  // Never honor runtime client-side server overrides in production builds;
+  // production builds connect strictly via build-time environment config (.env.production).
+  if (!import.meta.env.DEV) {
+    return '';
+  }
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       return normalizeConfiguredOrigin(window.localStorage.getItem(DESKTOP_SERVER_STORAGE_KEY));
@@ -497,6 +507,7 @@ const clearStoredAuth = (): void => {
   keys.forEach((k) => localStorage.removeItem(k));
   lastWarmupUser = '';
   clearApiClientCache();
+  void clearPrivateOfflineStore();
 };
 
 const apiClient = axios.create({
@@ -534,7 +545,20 @@ const isJwtExpiringSoon = (token: string, bufferSeconds = 60): boolean => {
   }
 };
 
+const isConfirmedRefreshRejection = (err: unknown): boolean => {
+  const response = (err as AxiosError)?.response;
+  if (!response || response.status !== 401) return false;
+  const data = response.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const rec = data as Record<string, unknown>;
+  return 'detail' in rec || 'code' in rec || 'error' in rec || 'error_code' in rec || 'message' in rec;
+};
+
 const executeTokenRefreshLocked = async (failedAccessToken?: string): Promise<RefreshOutcome> => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { access: null, fatal: false };
+  }
+
   const initialRefresh = localStorage.getItem('attendsure_refresh')?.trim();
   if (!initialRefresh) return { access: null, fatal: true };
 
@@ -573,7 +597,7 @@ const executeTokenRefreshLocked = async (failedAccessToken?: string): Promise<Re
       }
       return { access: null, fatal: false };
     }
-    return { access: null, fatal: true };
+    return { access: null, fatal: false };
   } catch (err) {
     const latestRefresh = localStorage.getItem('attendsure_refresh')?.trim() || '';
     if (latestRefresh && latestRefresh !== initialRefresh) {
@@ -587,9 +611,8 @@ const executeTokenRefreshLocked = async (failedAccessToken?: string): Promise<Re
       }
       return { access: null, fatal: false };
     }
-    const status = (err as AxiosError)?.response?.status;
-    // Only treat explicit auth rejection (400/401/403) as fatal; preserve session on transient network/5xx errors
-    const fatal = status === 400 || status === 401 || status === 403;
+    // Only treat confirmed 401 JSON rejections from Django as fatal; preserve session offline or on proxy/5xx errors
+    const fatal = isConfirmedRefreshRejection(err);
     return { access: null, fatal };
   }
 };
@@ -714,7 +737,7 @@ apiClient.interceptors.response.use(
         shouldForceLogout = true;
       }
 
-      if (shouldForceLogout) {
+      if (shouldForceLogout && !(typeof navigator !== 'undefined' && navigator.onLine === false)) {
         clearStoredAuth();
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('attendsure:auth-expired'));
@@ -769,6 +792,34 @@ const withCallerAbort = <R>(promise: Promise<R>, signal?: GenericAbortSignal): P
 
 const rawGet = apiClient.get.bind(apiClient);
 
+const isPublicOfflineGetUrl = (normUrl: string): boolean =>
+  normUrl.includes('/school/public-branding/') || normUrl.includes('/school/holidays/');
+
+const isOfflinePersistableGetUrl = (normUrl: string): boolean => {
+  if (
+    normUrl.includes('/health/') ||
+    normUrl.includes('/login/') ||
+    normUrl.includes('/logout/') ||
+    normUrl.includes('/token/') ||
+    normUrl.includes('/challenge/') ||
+    normUrl.includes('/export/') ||
+    normUrl.includes('/print-pack/') ||
+    normUrl.includes('/check-availability/')
+  ) {
+    return false;
+  }
+  return true;
+};
+
+const getOfflineRecordScopeForUrl = (normUrl: string): string => {
+  if (isPublicOfflineGetUrl(normUrl)) return 'public';
+  const uid =
+    localStorage.getItem('attendsure_user_id')?.trim() ||
+    localStorage.getItem('attendsure_username')?.trim() ||
+    'guest';
+  return `user:${uid}`;
+};
+
 const fetchAndPopulateCache = <T = unknown, D = unknown>(
   url: string,
   key: string,
@@ -778,6 +829,38 @@ const fetchAndPopulateCache = <T = unknown, D = unknown>(
   if (!forceNetwork) {
     const existing = inflightGetMap.get(key);
     if (existing) return existing as Promise<AxiosResponse<T>>;
+  }
+
+  const normUrl = normalizeApiPath(url);
+  const canPersistOffline = isOfflinePersistableGetUrl(normUrl);
+  const persistKey = isPublicOfflineGetUrl(normUrl)
+    ? `public:${normUrl}?${serializeParams((config?.params || undefined) as Record<string, unknown> | undefined)}`
+    : key;
+  const persistScope = getOfflineRecordScopeForUrl(normUrl);
+
+  const buildOfflineCachedResponse = (cachedData: T): AxiosResponse<T> =>
+    ({
+      data: cachedData,
+      status: 200,
+      statusText: 'OK (Offline Cache)',
+      headers: { 'x-attendsure-offline-cache': '1' },
+      config: (config || {}) as InternalAxiosRequestConfig<D>,
+    }) as AxiosResponse<T>;
+
+  // Instant IndexedDB fallback when browser reports offline so views render with zero timeout lag
+  if (canPersistOffline && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return getOfflineRecord<T>(persistKey).then((hit) => {
+      if (hit && hit.data !== undefined) {
+        const offlineRes = buildOfflineCachedResponse(hit.data);
+        responseCache.set(key, {
+          freshUntil: Date.now() + 5_000,
+          staleUntil: Date.now() + STALE_TTL_MS,
+          response: offlineRes,
+        });
+        return offlineRes;
+      }
+      return rawGet<T, AxiosResponse<T>, D>(url, { ...(config || {}), signal: undefined });
+    });
   }
 
   const reqGen = cacheGeneration;
@@ -793,8 +876,31 @@ const fetchAndPopulateCache = <T = unknown, D = unknown>(
           response: res,
         });
         notifyCacheListeners(key, res.data);
+        if (canPersistOffline && res.status === 200 && res.data !== undefined) {
+          void setOfflineRecord(persistKey, persistScope, res.data);
+        }
       }
       return res;
+    })
+    .catch(async (err: unknown) => {
+      const axiosErr = err as AxiosError;
+      const isNetworkFailure =
+        !axiosErr?.response &&
+        axiosErr?.name !== 'CanceledError' &&
+        axiosErr?.code !== 'ERR_CANCELED';
+      if (canPersistOffline && isNetworkFailure) {
+        const hit = await getOfflineRecord<T>(persistKey);
+        if (hit && hit.data !== undefined) {
+          const offlineRes = buildOfflineCachedResponse(hit.data);
+          responseCache.set(key, {
+            freshUntil: Date.now() + 5_000,
+            staleUntil: Date.now() + STALE_TTL_MS,
+            response: offlineRes,
+          });
+          return offlineRes;
+        }
+      }
+      throw err;
     })
     .finally(() => {
       if (inflightGetMap.get(key) === req) {

@@ -176,6 +176,19 @@ class SchoolSettings(models.Model):
     class Meta:
         db_table = "school_settings"
 
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            if self.pk is None:
+                existing_pk = (
+                    SchoolSettings.objects.select_for_update()
+                    .order_by("id")
+                    .values_list("pk", flat=True)
+                    .first()
+                )
+                if existing_pk is not None:
+                    self.pk = existing_pk
+            super().save(*args, **kwargs)
+
 
 class SchoolHoliday(models.Model):
     id = models.BigAutoField(primary_key=True)
@@ -301,6 +314,10 @@ class Section(models.Model):
         ordering = ["grade_level__level_number", "name"]
         constraints = [
             UniqueConstraint(fields=["school_year", "grade_level", "name"], name="uq_section_year_grade_name")
+        ]
+        indexes = [
+            models.Index(fields=["school_year", "is_active"], name="idx_section_sy_active"),
+            models.Index(fields=["adviser", "is_active"], name="idx_section_adv_active"),
         ]
 
     @property

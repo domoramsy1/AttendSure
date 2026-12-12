@@ -15,12 +15,17 @@ import apiClient, {
   warmupRoleEndpoints,
 } from './api/client';
 import { API_ROUTES } from './api/routes';
-import { clearDesktopClassListCache } from './utils/offlineSync';
+import {
+  clearDesktopClassListCache,
+  prefetchWebOfflineBundle,
+} from './utils/offlineSync';
+import { clearPrivateOfflineStore } from './utils/offlineStore';
 import { getManilaParts, getServerNow } from './utils/timeFormat';
 import { AuthPage as LoginView } from './components/auth/AuthPage';
 import { StartupShowcasePage } from './components/showcase/StartupShowcasePage';
 import { SplashScreen } from './components/splash/SplashScreen';
 import { Sidebar, type NavItemKey } from './components/layout/Sidebar';
+import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { Header } from './components/layout/Header';
 import Footer from './components/layout/Footer';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
@@ -29,6 +34,10 @@ import { CompleteProfileModal, type CompletedProfileUser } from './components/mo
 import { ScheduleAlarmModal } from './components/modals/ScheduleAlarmModal';
 import { OnboardingTour } from './components/help/OnboardingTour';
 import { UserManualModal } from './components/help/UserManualModal';
+import {
+  AboutFeedbackModal,
+  type AboutFeedbackTab,
+} from './components/help/AboutFeedbackModal';
 import { resolveUserProfileKey } from './components/help/manualContent';
 import {
   buildTestWebAlarm,
@@ -46,6 +55,7 @@ import {
   type AlarmKind,
   type AlarmScheduleSnapshot,
 } from './utils/scheduleAlarms';
+import { playSoundFeedback, unlockSoundEffectsAudio } from './utils/soundFeedback';
 import { SchoolProvider, useSchool } from './context/SchoolContext';
 import { AlertProvider } from './context/AlertContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
@@ -265,6 +275,12 @@ const AppContent: React.FC = () => {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isManualOpen, setIsManualOpen] = useState(false);
   const [isTourOpen, setIsTourOpen] = useState(false);
+  const [isAboutFeedbackOpen, setIsAboutFeedbackOpen] = useState(false);
+  const [aboutFeedbackTab, setAboutFeedbackTab] = useState<AboutFeedbackTab>('about');
+  const openAboutFeedback = useCallback((tab: AboutFeedbackTab = 'about') => {
+    setAboutFeedbackTab(tab);
+    setIsAboutFeedbackOpen(true);
+  }, []);
   const [onboardingVersion, setOnboardingVersion] = useState<number>(1);
   const autoPromptedTourRef = useRef<string | null>(null);
   const pendingOnboardingAfterProfileRef = useRef<boolean>(false);
@@ -272,6 +288,7 @@ const AppContent: React.FC = () => {
   const lastNotifFetchRef = useRef<number>(0);
   const inFlightMarkSeenRef = useRef<Set<string>>(new Set());
   const sidebarBadgesRef = useRef<Partial<Record<NavItemKey, number>>>({});
+  const prevUnreadNotifCountRef = useRef<number | null>(null);
 
   const [activeTab, setActiveTab] = useState<NavItemKey>('dashboard');
   const [selectedReport, setSelectedReport] = useState<'sf1' | 'sf2' | 'sf4'>('sf1');
@@ -284,7 +301,24 @@ const AppContent: React.FC = () => {
       return false;
     }
   });
-  const [isServerOnline, setIsServerOnline] = useState(true);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const isMobileViewport = viewportWidth < 768;
+  const isTabletViewport = viewportWidth >= 768 && viewportWidth < 1024;
+  const effectiveSidebarCollapsed = isTabletViewport ? true : isSidebarCollapsed;
+  const [isServerOnline, setIsServerOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [isCheckingServer, setIsCheckingServer] = useState(false);
 
   const [alarmsEnabled, setAlarmsEnabled] = useState<boolean>(() => getWebAlarmsEnabled());
@@ -341,13 +375,19 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     if (!session?.token || !userRole) return;
     warmupRoleEndpoints(userRole, canTeach);
+    const prefetchTimer = setTimeout(() => {
+      void prefetchWebOfflineBundle();
+    }, 600);
     const chunkTimer = setTimeout(() => {
       if (canViewTab(permissionUser, 'my-classes')) void loadMyClasses();
       if (canViewTab(permissionUser, 'classroom-scanner')) void loadScanner();
       if (canViewTab(permissionUser, 'students')) void loadStudents();
       if (canViewTab(permissionUser, 'dtr')) void loadDtr();
     }, 800);
-    return () => clearTimeout(chunkTimer);
+    return () => {
+      clearTimeout(prefetchTimer);
+      clearTimeout(chunkTimer);
+    };
   }, [session?.token, userRole, canTeach, permissionUser]);
 
   useEffect(() => {
@@ -380,6 +420,7 @@ const AppContent: React.FC = () => {
       'attendsure_can_teach',
     ];
     clearDesktopClassListCache();
+    void clearPrivateOfflineStore();
     keys.forEach((k) => localStorage.removeItem(k));
     clearApiClientCache();
     stopWebAlarmLoop();
@@ -399,6 +440,7 @@ const AppContent: React.FC = () => {
     setSidebarBadges({});
     setNotifications([]);
     setNotificationTotalUnread(0);
+    prevUnreadNotifCountRef.current = null;
     setNotificationCategoryLabels({});
     setSession(null);
     setUserPhoto(null);
@@ -411,6 +453,7 @@ const AppContent: React.FC = () => {
     setIsCompleteProfileModalOpen(false);
     setIsManualOpen(false);
     setIsTourOpen(false);
+    setIsAboutFeedbackOpen(false);
     autoPromptedTourRef.current = null;
     pendingOnboardingAfterProfileRef.current = false;
   }, []);
@@ -437,14 +480,21 @@ const AppContent: React.FC = () => {
           filteredBadges[tabKey] = numeric;
         }
       });
+      const nextUnread =
+        typeof data.total_unread === 'number'
+          ? Math.max(0, data.total_unread)
+          : items.filter((it) => !it.is_seen).length;
+      if (
+        prevUnreadNotifCountRef.current !== null &&
+        nextUnread > prevUnreadNotifCountRef.current
+      ) {
+        playSoundFeedback('alert');
+      }
+      prevUnreadNotifCountRef.current = nextUnread;
       setNotifications(items);
       sidebarBadgesRef.current = filteredBadges;
       setSidebarBadges(filteredBadges);
-      setNotificationTotalUnread(
-        typeof data.total_unread === 'number'
-          ? Math.max(0, data.total_unread)
-          : items.filter((it) => !it.is_seen).length
-      );
+      setNotificationTotalUnread(nextUnread);
       if (data.category_labels && typeof data.category_labels === 'object') {
         setNotificationCategoryLabels(data.category_labels);
       }
@@ -604,7 +654,9 @@ const AppContent: React.FC = () => {
       .get(API_ROUTES.accounts.me, { params: { nocache: 1 }, signal: controller.signal })
       .then((res) => {
         if (!active || controller.signal.aborted || !res.data) return;
-        setIsServerOnline(true);
+        const fromOfflineCache =
+          (res.headers as Record<string, unknown> | undefined)?.['x-attendsure-offline-cache'] === '1';
+        setIsServerOnline(!fromOfflineCache && (typeof navigator === 'undefined' || navigator.onLine));
         const d = res.data;
         const rawPhoto = d.photo_url || d.photo || null;
         const photo = isSafeImageUrl(rawPhoto) ? resolveMediaUrl(rawPhoto) : null;
@@ -686,6 +738,7 @@ const AppContent: React.FC = () => {
     try {
       await apiClient.get(API_ROUTES.health.db, { params: { nocache: 1 } });
       setIsServerOnline(true);
+      void prefetchWebOfflineBundle();
     } catch {
       setIsServerOnline(false);
     } finally {
@@ -710,9 +763,12 @@ const AppContent: React.FC = () => {
     };
   }, [retryConnection]);
 
-  // Unlock Web Audio API on first user click or keypress so scheduled alarms ring reliably
+  // Unlock Web Audio API on first user click or keypress so chimes and scheduled alarms play cleanly
   useEffect(() => {
-    const unlock = () => unlockWebAlarmAudio();
+    const unlock = () => {
+      unlockWebAlarmAudio();
+      unlockSoundEffectsAudio();
+    };
     window.addEventListener('pointerdown', unlock, { once: true });
     window.addEventListener('keydown', unlock, { once: true });
     return () => {
@@ -1063,83 +1119,68 @@ const AppContent: React.FC = () => {
             }}
           />
         ) : (
-          <StartupShowcasePage
-            onOpenSignIn={() => setShowStaffLogin(true)}
-            onDemoLoginSuccess={(nextSession, targetTab = 'dashboard') => {
-              clearApiClientCache();
-              const nextTeach = localStorage.getItem('attendsure_can_teach') !== 'false';
-              const nextSuper = localStorage.getItem('attendsure_is_superuser') === 'true';
-              const savedPhoto = localStorage.getItem('attendsure_user_photo');
-              const nextUser: PermissionUser = {
-                role: nextSession.role,
-                can_handle_classes: nextTeach,
-                can_teach: nextTeach,
-                is_superuser: nextSuper,
-              };
-              setCanTeach(nextTeach);
-              setIsSuperuser(nextSuper);
-              setUserPhoto(isSafeImageUrl(savedPhoto) ? resolveMediaUrl(savedPhoto) : null);
-              setSession(nextSession);
-              setActiveTab(canViewTab(nextUser, targetTab) ? targetTab : 'dashboard');
-              setSelectedReport('sf1');
-            }}
-          />
+          <StartupShowcasePage onOpenSignIn={() => setShowStaffLogin(true)} />
         )
       ) : (
         <div
+          className={isMobileViewport ? 'as-portal-shell as-portal-shell--mobile' : 'as-portal-shell'}
           style={{
             display: 'flex',
-            height: '100vh',
+            height: isMobileViewport ? '100dvh' : '100vh',
             width: '100%',
             overflow: 'hidden',
             backgroundColor: tokens.bgApp,
-            padding: 'clamp(6px, 1vw, 12px)',
-            gap: 'clamp(6px, 1vw, 12px)',
+            padding: isMobileViewport ? 0 : 'clamp(6px, 1vw, 12px)',
+            gap: isMobileViewport ? 0 : 'clamp(6px, 1vw, 12px)',
             boxSizing: 'border-box',
           }}
         >
-          <div
-            className="no-print"
-            style={{
-              height: '100%',
-              borderRadius: 16,
-              overflow: 'hidden',
-              borderWidth: 1,
-              borderStyle: 'solid',
-              borderColor: tokens.borderSubtle,
-              boxShadow: tokens.cardShadow,
-              flexShrink: 0,
-            }}
-          >
-            <Sidebar
-              activeTab={activeTab}
-              onSelectTab={handleTabSelection}
-              onPrefetchTab={prefetchTabResources}
-              session={session}
-              userPhoto={userPhoto}
-              isCollapsed={isSidebarCollapsed}
-              onToggleCollapse={() => setIsSidebarCollapsed((p) => !p)}
-              schoolName={school.school_name}
-              schoolId={school.school_id}
-              schoolLogo={resolvedSchoolLogo}
-              canTeach={canTeach}
-              allowedTabs={allowedTabs}
-              badgeCounts={sidebarBadges}
-              onOpenManual={() => setIsManualOpen(true)}
-            />
-          </div>
+          {!isMobileViewport && (
+            <div
+              className="no-print"
+              style={{
+                height: '100%',
+                borderRadius: 16,
+                overflow: 'hidden',
+                borderWidth: 1,
+                borderStyle: 'solid',
+                borderColor: tokens.borderSubtle,
+                boxShadow: tokens.cardShadow,
+                flexShrink: 0,
+              }}
+            >
+              <Sidebar
+                activeTab={activeTab}
+                onSelectTab={handleTabSelection}
+                onPrefetchTab={prefetchTabResources}
+                session={session}
+                userPhoto={userPhoto}
+                isCollapsed={effectiveSidebarCollapsed}
+                onToggleCollapse={() => setIsSidebarCollapsed((p) => !p)}
+                schoolName={school.school_name}
+                schoolId={school.school_id}
+                schoolLogo={resolvedSchoolLogo}
+                canTeach={canTeach}
+                allowedTabs={allowedTabs}
+                badgeCounts={sidebarBadges}
+                onOpenManual={() => setIsManualOpen(true)}
+                onOpenAbout={() => openAboutFeedback('about')}
+                onOpenFeedback={() => openAboutFeedback('feedback')}
+              />
+            </div>
+          )}
 
           <div
             style={{
               flex: 1,
               minWidth: 0,
               height: '100%',
-              borderRadius: 16,
+              borderRadius: isMobileViewport ? 0 : 16,
               backgroundColor: tokens.bgSurface,
-              borderWidth: 1,
+              borderWidth: isMobileViewport ? 0 : 1,
               borderStyle: 'solid',
               borderColor: tokens.borderSubtle,
-              boxShadow: tokens.cardShadow,
+              boxShadow: isMobileViewport ? 'none' : tokens.cardShadow,
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
@@ -1148,6 +1189,8 @@ const AppContent: React.FC = () => {
             <Header
               title={pageTitle}
               isSystemOnline={isServerOnline}
+              isMobileViewport={isMobileViewport}
+              isSidebarCollapsed={effectiveSidebarCollapsed}
               session={session}
               userPhoto={userPhoto}
               schoolName={school.school_name}
@@ -1167,64 +1210,106 @@ const AppContent: React.FC = () => {
               onOpenProfile={() => setIsProfileModalOpen(true)}
               onOpenManual={() => setIsManualOpen(true)}
               onStartTour={() => setIsTourOpen(true)}
+              onOpenAbout={() => openAboutFeedback('about')}
+              onOpenFeedback={() => openAboutFeedback('feedback')}
             />
 
             <main
+              className="as-portal-main"
               style={{
                 flex: 1,
                 minHeight: 0,
-                overflowY: activeTab === 'dashboard' || activeTab === 'reports' ? 'hidden' : 'auto',
+                overflowY:
+                  !isMobileViewport && !isTabletViewport && (activeTab === 'dashboard' || activeTab === 'reports')
+                    ? 'hidden'
+                    : 'auto',
                 overflowX: 'hidden',
                 position: 'relative',
                 backgroundColor: tokens.bgSurfaceSubtle,
+                paddingBottom: isMobileViewport
+                  ? 'calc(72px + env(safe-area-inset-bottom, 0px))'
+                  : 0,
               }}
             >
+              {!isServerOnline && (
+                <div
+                  role="status"
+                  className="no-print"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    padding: '9px 16px',
+                    backgroundColor: tokens.warningLight,
+                    borderBottom: `1px solid ${brand.warning}`,
+                    color: brand.warning,
+                    fontSize: '0.80rem',
+                    fontWeight: 700,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+                    <WifiOff size={15} style={{ flexShrink: 0 }} />
+                    <span>
+                      Offline Mode — Showing saved data on this device. Changes will sync automatically when internet returns.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void retryConnection()}
+                    disabled={isCheckingServer}
+                    style={{
+                      padding: '4px 12px',
+                      borderRadius: 999,
+                      border: `1px solid ${brand.warning}`,
+                      backgroundColor: tokens.bgSurface,
+                      color: brand.warning,
+                      fontSize: '0.73rem',
+                      fontWeight: 800,
+                      cursor: isCheckingServer ? 'default' : 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {isCheckingServer ? 'Checking...' : 'Reconnect'}
+                  </button>
+                </div>
+              )}
+
               <ErrorBoundary featureName={pageTitle} resetKeys={[activeTab, effectiveReport]}>
                 <Suspense fallback={<SubtleSkeletonFallback />}>{renderTab()}</Suspense>
               </ErrorBoundary>
-
-              {!isServerOnline && activeTab !== 'classroom-scanner' && (
-                <div
-                  onClick={retryConnection}
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    zIndex: 35,
-                    backgroundColor: 'rgba(15,23,42,0.68)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      padding: '10px 20px',
-                      borderRadius: 9999,
-                      backgroundColor: tokens.darkSurface,
-                      color: tokens.darkText,
-                      fontWeight: 700,
-                      fontSize: '0.82rem',
-                    }}
-                  >
-                    <WifiOff size={16} color={brand.secondary} />
-                    {isCheckingServer ? 'Reconnecting...' : 'Server offline. Click to reconnect.'}
-                  </div>
-                </div>
-              )}
             </main>
 
-            <Footer
-              schoolName={school.school_name}
-              schoolId={school.school_id}
-              divisionOrCity={school.division}
-              isDatabaseConnected={isServerOnline}
-              isGateSystemOnline={isServerOnline}
-            />
+            {!isMobileViewport && (
+              <Footer
+                schoolName={school.school_name}
+                schoolId={school.school_id}
+                divisionOrCity={school.division}
+                isDatabaseConnected={isServerOnline}
+                isGateSystemOnline={isServerOnline}
+                onOpenAbout={() => openAboutFeedback('about')}
+                onOpenFeedback={() => openAboutFeedback('feedback')}
+              />
+            )}
           </div>
+
+          {isMobileViewport && (
+            <MobileBottomNav
+              activeTab={activeTab}
+              onSelectTab={handleTabSelection}
+              onPrefetchTab={prefetchTabResources}
+              session={session}
+              canTeach={canTeach}
+              allowedTabs={allowedTabs}
+              badgeCounts={sidebarBadges}
+              isMenuOpen={isMobileMenuOpen}
+              onToggleMenu={setIsMobileMenuOpen}
+              onOpenManual={() => setIsManualOpen(true)}
+              onOpenAbout={() => openAboutFeedback('about')}
+              onOpenFeedback={() => openAboutFeedback('feedback')}
+            />
+          )}
 
           <ProfileModal
             isOpen={isProfileModalOpen}
@@ -1317,6 +1402,19 @@ const AppContent: React.FC = () => {
             onClose={() => setIsManualOpen(false)}
             userProfile={resolveUserProfileKey(userRole, canTeach)}
             schoolName={school.school_name}
+            onStartTour={() => setIsTourOpen(true)}
+          />
+          <AboutFeedbackModal
+            isOpen={isAboutFeedbackOpen}
+            initialTab={aboutFeedbackTab}
+            activeScreenName={pageTitle}
+            canReviewFeedback={
+              isSuperuser ||
+              String(userRole || '').toUpperCase() === 'ADMIN' ||
+              String(userRole || '').toUpperCase() === 'PRINCIPAL'
+            }
+            onClose={() => setIsAboutFeedbackOpen(false)}
+            onOpenManual={() => setIsManualOpen(true)}
             onStartTour={() => setIsTourOpen(true)}
           />
         </div>

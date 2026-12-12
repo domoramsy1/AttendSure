@@ -10,18 +10,40 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
 import { DeviceEventEmitter } from 'react-native';
 import {
   apiClient,
   clearStoredAuthTokens,
   getValidAccessToken,
+  isDeviceConnected,
   isJwtString,
   notifyAuthExpired,
   refreshAccessTokenDetailed,
 } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { cleanUrl, getServerBaseUrl, SERVER_URL_STORAGE_KEY } from './configService';
-import { getManilaDateString, getServerNowMs, syncServerClockFromHeaders } from '../utils/formatters';
+import {
+  formatManilaIsoTimestamp,
+  getManilaDateString,
+  getServerNowMs,
+  syncServerClockFromHeaders,
+} from '../utils/formatters';
+import {
+  dbClearAllOfflineTables,
+  dbDeleteActionsById,
+  dbDeleteGpsPingsByUuid,
+  dbDeleteQrScansByUuid,
+  dbInsertAction,
+  dbReadActions,
+  dbReadGpsPings,
+  dbReadQrScans,
+  dbUpdateActionRetry,
+  dbUpdateQrScanRetry,
+  dbUpsertGpsPing,
+  dbUpsertQrScan,
+  isSqliteAvailable,
+} from './offlineDb';
 import type { CampusPingSource, PhoneAppStateType, PhoneNetworkType } from '../types';
 
 export const OFFLINE_QUEUE_CHANGED_EVENT = 'attendsure:offline-queue-changed';
@@ -33,10 +55,23 @@ const OFFLINE_CLASS_LISTS_KEY = 'attendsure_cached_class_lists_v1';
 
 const MAX_RETRY_ATTEMPTS = 8;
 const MAX_QR_PERMANENT_RETRIES = 3;
-const MAX_QUEUED_GPS_PINGS = 24;
-const MAX_GPS_PINGS_PER_FLUSH = 8;
+const MAX_QUEUED_GPS_PINGS = 2000;
+const MAX_GPS_PINGS_PER_FLUSH = 200;
 const GPS_RATE_LIMIT_BACKOFF_MS = 60000;
 const MAX_HEARTBEAT_AGE_MS = 24 * 60 * 60 * 1000;
+
+function makeOfflineUuid(): string {
+  try {
+    if (typeof Crypto.randomUUID === 'function') {
+      return Crypto.randomUUID();
+    }
+  } catch {}
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
 let isSyncing = false;
 let isSyncingQr = false;
@@ -80,6 +115,7 @@ export interface MobileLocalQrCheckResult {
 }
 
 export interface QueuedCampusPingPayload {
+  client_ping_uuid?: string | null;
   device_id?: string | null;
   client_device_id?: string | null;
   device_model?: string | null;
@@ -90,6 +126,7 @@ export interface QueuedCampusPingPayload {
   speed_mps?: number | null;
   gps_timestamp_ms?: number | null;
   recorded_at?: string | null;
+  zone_status?: string | null;
   battery_percent?: number | null;
   is_charging?: boolean | null;
   is_low_power_mode?: boolean | null;
@@ -101,12 +138,14 @@ export interface QueuedCampusPingPayload {
 }
 
 export interface StoredCampusPingRecord {
+  client_ping_uuid: string;
   latitude: number;
   longitude: number;
   accuracy_meters: number | null;
   speed_mps: number | null;
   gps_timestamp_ms: number;
   recorded_at: string;
+  zone_status?: string | null;
   device_id: string;
   device_model: string | null;
   battery_percent: number | null;
@@ -171,7 +210,7 @@ function normalizeNetworkType(raw: unknown): PhoneNetworkType {
 
 function normalizeAppState(raw: unknown): PhoneAppStateType {
   const upper = String(raw || '').trim().toUpperCase();
-  if (upper === 'ACTIVE' || upper === 'BACKGROUND') {
+  if (upper === 'ACTIVE' || upper === 'BACKGROUND' || upper === 'CLOSED') {
     return upper;
   }
   return 'UNKNOWN';
@@ -213,8 +252,14 @@ function normalizeStoredPing(
 
   let recordedAtIso = String(raw.recorded_at || '').trim();
   if (!recordedAtIso || Number.isNaN(Date.parse(recordedAtIso))) {
-    recordedAtIso = new Date(tsMs).toISOString();
+    recordedAtIso = formatManilaIsoTimestamp(tsMs);
   }
+
+  const rawUuid = String(raw.client_ping_uuid || '').trim();
+  const clientPingUuid =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawUuid)
+      ? rawUuid
+      : makeOfflineUuid();
 
   const rawAccuracy = raw.accuracy_meters ?? raw.accuracy;
   const accuracyMeters =
@@ -233,12 +278,14 @@ function normalizeStoredPing(
       : null;
 
   return {
+    client_ping_uuid: clientPingUuid,
     latitude: Number(lat.toFixed(6)),
     longitude: Number(lng.toFixed(6)),
     accuracy_meters: accuracyMeters,
     speed_mps: speedMps,
     gps_timestamp_ms: tsMs,
     recorded_at: recordedAtIso,
+    zone_status: raw.zone_status ? String(raw.zone_status).trim().toUpperCase() : null,
     device_id: String(raw.device_id ?? raw.client_device_id ?? '').trim(),
     device_model: raw.device_model ? String(raw.device_model).trim().slice(0, 120) : null,
     battery_percent: batteryPercent,
@@ -258,11 +305,11 @@ export function resetOfflineQueueState(): void {
 
 function pruneAndSortPings(items: StoredCampusPingRecord[]): StoredCampusPingRecord[] {
   const cutoff = getServerNowMs() - MAX_HEARTBEAT_AGE_MS;
-  const dedup = new Map<number, StoredCampusPingRecord>();
+  const dedup = new Map<string, StoredCampusPingRecord>();
 
   for (const item of items) {
     if (!item || item.gps_timestamp_ms < cutoff) continue;
-    dedup.set(item.gps_timestamp_ms, { ...item, ping_source: 'OFFLINE_QUEUE' });
+    dedup.set(item.client_ping_uuid, { ...item, ping_source: 'OFFLINE_QUEUE' });
   }
 
   return Array.from(dedup.values())
@@ -272,6 +319,25 @@ function pruneAndSortPings(items: StoredCampusPingRecord[]): StoredCampusPingRec
 
 async function readQueueSafe(): Promise<OfflineQueueItem[]> {
   try {
+    const dbRows = await dbReadActions();
+    if (dbRows !== null) {
+      return dbRows
+        .map((row): OfflineQueueItem | null => {
+          try {
+            return {
+              id: row.id,
+              endpoint: row.endpoint,
+              method: (row.method as OfflineQueueItem['method']) || 'POST',
+              payload: JSON.parse(row.payload_json),
+              timestamp: row.created_at,
+              retryCount: row.retry_count,
+            };
+          } catch {
+            return null;
+          }
+        })
+        .filter((x): x is OfflineQueueItem => x !== null);
+    }
     const raw = await AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
@@ -283,6 +349,29 @@ async function readQueueSafe(): Promise<OfflineQueueItem[]> {
 
 async function readQrScansSafe(): Promise<QueuedQrScan[]> {
   try {
+    const dbRows = await dbReadQrScans();
+    if (dbRows !== null) {
+      return dbRows
+        .map((row): QueuedQrScan | null => {
+          try {
+            const parsed = JSON.parse(row.payload_json) as QueuedQrScan;
+            const eventId = String(
+              row.client_scan_uuid || parsed.client_event_id || parsed.client_scan_uuid || ''
+            ).trim();
+            if (!eventId || !parsed.qr_token) return null;
+            return {
+              ...parsed,
+              client_event_id: eventId,
+              client_scan_uuid: eventId,
+              scan_type: 'CLASS_QR' as const,
+              retryCount: row.retry_count,
+            };
+          } catch {
+            return null;
+          }
+        })
+        .filter((x): x is QueuedQrScan => x !== null);
+    }
     const raw = await AsyncStorage.getItem(OFFLINE_QR_SCANS_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
@@ -345,9 +434,16 @@ export async function cacheMobileClassLists(periods: CachedMobileClassPeriod[]):
   } catch {}
 }
 
-export async function refreshMobileClassListCache(): Promise<CachedMobileClassPeriod[]> {
+export async function refreshMobileClassListCache(
+  options?: { mode?: 'mine' | 'all' }
+): Promise<CachedMobileClassPeriod[]> {
   try {
-    const res = await apiClient.get(ENDPOINTS.ATTENDANCE_CLASSES, { timeout: 8000 });
+    const reqParams: Record<string, string | number> =
+      options?.mode === 'all' ? { mode: 'all' } : { mine_only: 1 };
+    const res = await apiClient.get(ENDPOINTS.ATTENDANCE_CLASSES, {
+      params: reqParams,
+      timeout: 8000,
+    });
     const raw = Array.isArray(res.data) ? res.data : res.data?.results || [];
     const mapped: CachedMobileClassPeriod[] = raw
       .filter((item: any) => {
@@ -382,7 +478,10 @@ export async function refreshMobileClassListCache(): Promise<CachedMobileClassPe
             : [],
         };
       });
-    await cacheMobileClassLists(mapped);
+    // Strict offline cache isolation: only persist the logged-in user's assigned classes on phone
+    if (options?.mode !== 'all') {
+      await cacheMobileClassLists(mapped);
+    }
     return mapped;
   } catch {
     return getCachedMobileClassLists();
@@ -415,15 +514,13 @@ export async function verifyMobileQrLocallyOffline(
     };
   }
 
-  const extractedLrn = body.slice(0, pipeIdx).trim();
   const cachedPeriods = cachedPeriodsInput ?? (await getCachedMobileClassLists());
   if (cachedPeriods.length === 0) {
     return {
-      ok: true,
-      matchedStudent: extractedLrn
-        ? { student_id: 0, lrn: extractedLrn, full_name: `Student (LRN ${extractedLrn})` }
-        : null,
-      inSelectedPeriod: true,
+      ok: false,
+      reason:
+        'Your assigned class list is not saved on this phone yet. Connect to the internet once to load your assigned classes before scanning offline.',
+      inSelectedPeriod: false,
     };
   }
 
@@ -497,16 +594,31 @@ export async function verifyMobileQrLocallyOffline(
   }
 
   return {
-    ok: true,
-    matchedStudent: extractedLrn
-      ? { student_id: 0, lrn: extractedLrn, full_name: `Student (LRN ${extractedLrn})` }
-      : null,
-    inSelectedPeriod: true,
+    ok: false,
+    inSelectedPeriod: false,
+    reason: 'This student is not enrolled in the selected assigned class list.',
   };
 }
 
 async function readRawUnifiedPings(): Promise<StoredCampusPingRecord[]> {
   try {
+    const cutoff = getServerNowMs() - MAX_HEARTBEAT_AGE_MS;
+    const dbRows = await dbReadGpsPings(cutoff, MAX_QUEUED_GPS_PINGS);
+    if (dbRows !== null) {
+      const normalized: StoredCampusPingRecord[] = [];
+      for (const row of dbRows) {
+        try {
+          const parsed = JSON.parse(row.payload_json) as QueuedCampusPingPayload;
+          const clean = normalizeStoredPing({
+            ...parsed,
+            client_ping_uuid: row.client_ping_uuid,
+            gps_timestamp_ms: row.gps_timestamp_ms,
+          });
+          if (clean) normalized.push(clean);
+        } catch {}
+      }
+      return pruneAndSortPings(normalized);
+    }
     const raw = await AsyncStorage.getItem(UNIFIED_GPS_QUEUE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
@@ -524,66 +636,130 @@ async function readRawUnifiedPings(): Promise<StoredCampusPingRecord[]> {
 
 async function writeUnifiedPings(items: StoredCampusPingRecord[]): Promise<void> {
   const cleaned = pruneAndSortPings(items);
+  if (await isSqliteAvailable()) {
+    for (const item of cleaned) {
+      await dbUpsertGpsPing(item.client_ping_uuid, item.gps_timestamp_ms, JSON.stringify(item));
+    }
+    return;
+  }
   await AsyncStorage.setItem(UNIFIED_GPS_QUEUE_KEY, JSON.stringify(cleaned));
 }
 
 /**
- * Safely drains any leftover pings from both old keys (`attendsure_bg_gps_queue_v2`
- * and ping entries inside `attendsure_offline_queue`) into the single unified queue.
+ * Safely migrates any legacy AsyncStorage queues (`attendsure_unified_gps_queue_v3`,
+ * `attendsure_bg_gps_queue_v2`, `attendsure_offline_qr_scans`, `attendsure_offline_queue`)
+ * into durable SQLite tables on Android/iOS (or keeps normalized AsyncStorage on Web).
  */
 async function ensureLegacyGpsQueuesMigrated(): Promise<void> {
   if (legacyMigrated) return;
   legacyMigrated = true;
 
   try {
-    const [existingUnified, legacyBgRaw, legacyGeneral] = await Promise.all([
-      readRawUnifiedPings(),
+    const useSqlite = await isSqliteAvailable();
+    const [legacyUnifiedRaw, legacyBgRaw, legacyQrRaw, legacyActionsRaw] = await Promise.all([
+      AsyncStorage.getItem(UNIFIED_GPS_QUEUE_KEY).catch(() => null),
       AsyncStorage.getItem(LEGACY_BG_GPS_QUEUE_KEY).catch(() => null),
-      readQueueSafe(),
+      AsyncStorage.getItem(OFFLINE_QR_SCANS_KEY).catch(() => null),
+      AsyncStorage.getItem(OFFLINE_QUEUE_KEY).catch(() => null),
     ]);
 
-    const migrated: StoredCampusPingRecord[] = [...existingUnified];
-    let dirty = false;
-
-    if (legacyBgRaw) {
+    const migratedPings: StoredCampusPingRecord[] = [];
+    const parsePingArray = (raw: string | null) => {
+      if (!raw) return;
       try {
-        const parsedBg: unknown = JSON.parse(legacyBgRaw);
-        if (Array.isArray(parsedBg)) {
-          for (const item of parsedBg) {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
             const clean = normalizeStoredPing(item as QueuedCampusPingPayload);
-            if (clean) {
-              migrated.push(clean);
-              dirty = true;
+            if (clean) migratedPings.push(clean);
+          }
+        }
+      } catch {}
+    };
+
+    if (useSqlite) {
+      parsePingArray(legacyUnifiedRaw);
+    }
+    parsePingArray(legacyBgRaw);
+
+    const nonPingActions: OfflineQueueItem[] = [];
+    let hadLegacyActions = false;
+    if (legacyActionsRaw) {
+      try {
+        const parsed: unknown = JSON.parse(legacyActionsRaw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed as OfflineQueueItem[]) {
+            if (item && isPingEndpoint(item.endpoint || '')) {
+              const clean = normalizeStoredPing(
+                item.payload as QueuedCampusPingPayload,
+                item.timestamp
+              );
+              if (clean) migratedPings.push(clean);
+              hadLegacyActions = true;
+            } else if (item && isAllowedRelativeEndpoint(item.endpoint)) {
+              nonPingActions.push(item);
+              hadLegacyActions = true;
             }
           }
         }
       } catch {}
-      await AsyncStorage.removeItem(LEGACY_BG_GPS_QUEUE_KEY).catch(() => {});
     }
 
-    const nonPingGeneral: OfflineQueueItem[] = [];
-    let removedGeneralPing = false;
-    for (const item of legacyGeneral) {
-      if (item && isPingEndpoint(item.endpoint || '')) {
-        const clean = normalizeStoredPing(
-          item.payload as QueuedCampusPingPayload,
-          item.timestamp
-        );
-        if (clean) {
-          migrated.push(clean);
-          dirty = true;
-        }
-        removedGeneralPing = true;
-      } else {
-        nonPingGeneral.push(item);
+    if (useSqlite) {
+      for (const ping of pruneAndSortPings(migratedPings)) {
+        await dbUpsertGpsPing(ping.client_ping_uuid, ping.gps_timestamp_ms, JSON.stringify(ping));
       }
-    }
-
-    if (dirty) {
-      await writeUnifiedPings(migrated);
-    }
-    if (removedGeneralPing) {
-      await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(nonPingGeneral)).catch(() => {});
+      if (legacyQrRaw) {
+        try {
+          const parsedQr: unknown = JSON.parse(legacyQrRaw);
+          if (Array.isArray(parsedQr)) {
+            for (const item of parsedQr as QueuedQrScan[]) {
+              const eventId = String(item?.client_event_id || item?.client_scan_uuid || '').trim();
+              if (!eventId || !item?.qr_token) continue;
+              const entry: QueuedQrScan = {
+                ...item,
+                client_event_id: eventId,
+                client_scan_uuid: eventId,
+                scan_type: 'CLASS_QR',
+                retryCount: item.retryCount ?? 0,
+              };
+              await dbUpsertQrScan(
+                eventId,
+                entry.scanned_at || formatManilaIsoTimestamp(),
+                JSON.stringify(entry),
+                entry.retryCount ?? 0
+              );
+            }
+          }
+        } catch {}
+      }
+      for (const act of nonPingActions) {
+        await dbInsertAction({
+          id: act.id,
+          created_at: act.timestamp || Date.now(),
+          endpoint: act.endpoint,
+          method: act.method || 'POST',
+          payload_json: JSON.stringify(act.payload),
+          retry_count: act.retryCount ?? 0,
+        });
+      }
+      await AsyncStorage.multiRemove([
+        UNIFIED_GPS_QUEUE_KEY,
+        LEGACY_BG_GPS_QUEUE_KEY,
+        OFFLINE_QR_SCANS_KEY,
+        OFFLINE_QUEUE_KEY,
+      ]).catch(() => {});
+    } else {
+      if (migratedPings.length > 0) {
+        const existingUnified = await readRawUnifiedPings();
+        await writeUnifiedPings([...existingUnified, ...migratedPings]);
+      }
+      if (legacyBgRaw) {
+        await AsyncStorage.removeItem(LEGACY_BG_GPS_QUEUE_KEY).catch(() => {});
+      }
+      if (hadLegacyActions) {
+        await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(nonPingActions)).catch(() => {});
+      }
     }
   } catch {
     // Migration failure should never block normal app operation
@@ -642,10 +818,18 @@ export async function enqueueOfflineQrScanDetailed(
       scan_type: 'CLASS_QR',
       retryCount: scan.retryCount ?? 0,
     };
-    current.push(normalizedEntry);
-    await AsyncStorage.setItem(OFFLINE_QR_SCANS_KEY, JSON.stringify(current));
+    const savedInDb = await dbUpsertQrScan(
+      eventId,
+      normalizedEntry.scanned_at || formatManilaIsoTimestamp(),
+      JSON.stringify(normalizedEntry),
+      normalizedEntry.retryCount ?? 0
+    );
+    if (!savedInDb) {
+      current.push(normalizedEntry);
+      await AsyncStorage.setItem(OFFLINE_QR_SCANS_KEY, JSON.stringify(current));
+    }
     emitQueueChanged();
-    return { count: current.length, alreadyQueued: false, entry: normalizedEntry };
+    return { count: savedInDb ? current.length + 1 : current.length, alreadyQueued: false, entry: normalizedEntry };
   } catch {
     return { count: 0, alreadyQueued: false, entry: scan };
   }
@@ -683,9 +867,19 @@ export async function syncOfflineQrScans(): Promise<{
     return { synced: 0, alreadySynced: 0, rejected: 0, remaining: current.length };
   }
 
+  await ensureLegacyGpsQueuesMigrated();
   const scans = await readQrScansSafe();
   if (scans.length === 0) {
     return { synced: 0, alreadySynced: 0, rejected: 0, remaining: 0 };
+  }
+  if (!(await isDeviceConnected())) {
+    return {
+      synced: 0,
+      alreadySynced: 0,
+      rejected: 0,
+      remaining: scans.length,
+      errorMessage: 'Offline Mode — Saved on this phone. Will sync automatically when internet returns.',
+    };
   }
 
   isSyncingQr = true;
@@ -745,22 +939,38 @@ export async function syncOfflineQrScans(): Promise<{
 
     const latest = await readQrScansSafe();
     const stillPending: QueuedQrScan[] = [];
+    const uuidsToDelete: string[] = [];
+    const retryUpdates: QueuedQrScan[] = [];
+
     for (const item of latest) {
       const id = item.client_event_id || item.client_scan_uuid;
       if (confirmedIds.has(id)) {
+        uuidsToDelete.push(id);
         continue;
       }
       if (rejectedIds.has(id)) {
         const nextRetry = (item.retryCount || 0) + 1;
         if (nextRetry < MAX_QR_PERMANENT_RETRIES) {
-          stillPending.push({ ...item, retryCount: nextRetry });
+          const updated = { ...item, retryCount: nextRetry };
+          stillPending.push(updated);
+          retryUpdates.push(updated);
+        } else {
+          uuidsToDelete.push(id);
         }
         continue;
       }
       stillPending.push(item);
     }
 
-    await AsyncStorage.setItem(OFFLINE_QR_SCANS_KEY, JSON.stringify(stillPending));
+    if (await isSqliteAvailable()) {
+      await dbDeleteQrScansByUuid(uuidsToDelete);
+      for (const updated of retryUpdates) {
+        const id = updated.client_event_id || updated.client_scan_uuid;
+        await dbUpdateQrScanRetry(id, updated.retryCount || 0, JSON.stringify(updated));
+      }
+    } else {
+      await AsyncStorage.setItem(OFFLINE_QR_SCANS_KEY, JSON.stringify(stillPending));
+    }
     emitQueueChanged();
 
     const syncedCount = Number(data.synced_count ?? 0);
@@ -842,7 +1052,26 @@ export async function syncOfflineQrScans(): Promise<{
         );
       }
 
-      await AsyncStorage.setItem(OFFLINE_QR_SCANS_KEY, JSON.stringify(nextQueue));
+      if (await isSqliteAvailable()) {
+        const dropIds: string[] = [];
+        for (const item of latest) {
+          const id = item.client_event_id || item.client_scan_uuid;
+          if (!snapshotIds.has(id)) continue;
+          const nextRetry = (item.retryCount || 0) + 1;
+          if (nextRetry < MAX_QR_PERMANENT_RETRIES) {
+            await dbUpdateQrScanRetry(
+              id,
+              nextRetry,
+              JSON.stringify({ ...item, retryCount: nextRetry })
+            );
+          } else {
+            dropIds.push(id);
+          }
+        }
+        await dbDeleteQrScansByUuid(dropIds);
+      } else {
+        await AsyncStorage.setItem(OFFLINE_QR_SCANS_KEY, JSON.stringify(nextQueue));
+      }
       emitQueueChanged();
       return {
         synced: 0,
@@ -878,11 +1107,21 @@ export async function enqueueOfflineHeartbeat(payload: QueuedCampusPingPayload):
 
   try {
     await ensureLegacyGpsQueuesMigrated();
-    const current = await readRawUnifiedPings();
-    const next = pruneAndSortPings([...current, normalized]);
-    await writeUnifiedPings(next);
+    const savedInDb = await dbUpsertGpsPing(
+      normalized.client_ping_uuid,
+      normalized.gps_timestamp_ms,
+      JSON.stringify(normalized)
+    );
+    if (!savedInDb) {
+      const current = await readRawUnifiedPings();
+      const next = pruneAndSortPings([...current, normalized]);
+      await AsyncStorage.setItem(UNIFIED_GPS_QUEUE_KEY, JSON.stringify(next));
+      emitQueueChanged();
+      return next.length;
+    }
     emitQueueChanged();
-    return next.length;
+    const after = await readRawUnifiedPings();
+    return after.length;
   } catch {
     return 0;
   }
@@ -962,11 +1201,102 @@ async function postQueuedPingFetch(
   }
 }
 
+interface OfflinePingBatchItemResult {
+  client_ping_uuid?: string | null;
+  status?: 'synced' | 'already_synced' | 'rejected';
+  error_code?: string;
+  reason?: string;
+}
+
+interface OfflinePingBatchResponse {
+  synced_count?: number;
+  already_synced_count?: number;
+  rejected_count?: number;
+  is_clocked_in?: boolean | null;
+  results?: OfflinePingBatchItemResult[];
+}
+
+type BatchPingOutcome =
+  | {
+      kind: 'DONE';
+      synced: number;
+      confirmedUuids: Set<string>;
+      isClockedIn: boolean | null;
+    }
+  | { kind: 'AUTH_EXPIRED' | 'RATE_LIMITED' | 'NOT_FOUND' | 'RETRY' };
+
+async function postBatchPingsFetch(
+  apiBaseUrl: string,
+  accessToken: string,
+  pings: StoredCampusPingRecord[]
+): Promise<BatchPingOutcome> {
+  const cleanBase = cleanUrl(apiBaseUrl);
+  if (!/^https?:\/\//i.test(cleanBase) || pings.length === 0) return { kind: 'RETRY' };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const primaryDeviceId = pings.find((p) => p.device_id)?.device_id || '';
+    const response = await fetch(`${cleanBase}/api/v1/campus/pings/offline-sync/`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+        ...(primaryDeviceId ? { 'X-Device-ID': primaryDeviceId } : {}),
+      },
+      body: JSON.stringify({
+        pings: pings.map((p) => ({ ...p, ping_source: 'OFFLINE_QUEUE' })),
+      }),
+      signal: controller.signal,
+    });
+
+    syncServerClockFromHeaders(response.headers);
+
+    if (response.ok) {
+      const data = (await response.json().catch(() => null)) as OfflinePingBatchResponse | null;
+      const results = Array.isArray(data?.results) ? data.results : [];
+      if (results.length === 0) {
+        return { kind: 'RETRY' };
+      }
+      const confirmedUuids = new Set<string>();
+      for (const item of results) {
+        const id = String(item.client_ping_uuid || '').trim();
+        if (!id) continue;
+        // Clear confirmed, already_synced, and permanently rejected pings (e.g. stale/spoofed/bad clock)
+        if (
+          item.status === 'synced' ||
+          item.status === 'already_synced' ||
+          item.status === 'rejected'
+        ) {
+          confirmedUuids.add(id);
+        }
+      }
+      const synced = Number(data?.synced_count ?? 0) + Number(data?.already_synced_count ?? 0);
+      return {
+        kind: 'DONE',
+        synced,
+        confirmedUuids,
+        isClockedIn: typeof data?.is_clocked_in === 'boolean' ? data.is_clocked_in : null,
+      };
+    }
+
+    if (response.status === 401) return { kind: 'AUTH_EXPIRED' };
+    if (response.status === 429) return { kind: 'RATE_LIMITED' };
+    if (response.status === 404) return { kind: 'NOT_FOUND' };
+    return { kind: 'RETRY' };
+  } catch {
+    return { kind: 'RETRY' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Flushes queued offline campus GPS pings chronologically while preserving
- * `ping_source: 'OFFLINE_QUEUE'`, original `recorded_at`, `gps_timestamp_ms`,
- * and every phone health field. Capped per pass with 429 backoff so GPS telemetry
- * never floods the server or delays student QR attendance sync.
+ * Chronologically batch-flushes queued offline campus GPS pings while preserving
+ * `client_ping_uuid`, `ping_source: 'OFFLINE_QUEUE'`, original `recorded_at`,
+ * `gps_timestamp_ms`, and every phone health field.
  */
 export async function flushUnifiedOfflineGpsPings(): Promise<{
   synced: number;
@@ -977,16 +1307,20 @@ export async function flushUnifiedOfflineGpsPings(): Promise<{
     return { synced: 0, remaining: current.length };
   }
 
+  await ensureLegacyGpsQueuesMigrated();
+  const queue = await readRawUnifiedPings();
+  if (queue.length === 0) {
+    return { synced: 0, remaining: 0 };
+  }
+
+  if (!(await isDeviceConnected())) {
+    return { synced: 0, remaining: queue.length };
+  }
+
   isFlushingPings = true;
   let syncedCount = 0;
 
   try {
-    await ensureLegacyGpsQueuesMigrated();
-    const queue = await readRawUnifiedPings();
-    if (queue.length === 0) {
-      return { synced: 0, remaining: 0 };
-    }
-
     const [apiBaseUrl, initialToken] = await Promise.all([
       resolveBackgroundServerBase(),
       getValidAccessToken(false),
@@ -998,28 +1332,92 @@ export async function flushUnifiedOfflineGpsPings(): Promise<{
 
     let currentToken = initialToken;
     let dutyStopped = false;
-    const processedTimestamps = new Set<number>();
+    const processedUuids = new Set<string>();
     const flushBatch = queue.slice(0, MAX_GPS_PINGS_PER_FLUSH);
 
-    for (let i = 0; i < flushBatch.length; i += 1) {
-      const ping: StoredCampusPingRecord = {
-        ...flushBatch[i],
-        ping_source: 'OFFLINE_QUEUE',
-      };
+    // Primary path: single chronological batch POST to /api/v1/campus/pings/offline-sync/
+    let batchOutcome = await postBatchPingsFetch(apiBaseUrl, currentToken, flushBatch);
+    if (batchOutcome.kind === 'AUTH_EXPIRED') {
+      const refreshResult = await refreshAccessTokenDetailed(currentToken);
+      if (
+        refreshResult.accessToken &&
+        isJwtString(refreshResult.accessToken) &&
+        refreshResult.accessToken !== currentToken
+      ) {
+        currentToken = refreshResult.accessToken;
+        batchOutcome = await postBatchPingsFetch(apiBaseUrl, currentToken, flushBatch);
+      } else if (refreshResult.rejectedByServer) {
+        await clearStoredAuthTokens({ preserveOfflineQueues: true }).catch(() => {});
+        try {
+          const { stopTeacherBackgroundTracking } = await import('./backgroundLocation');
+          await stopTeacherBackgroundTracking();
+        } catch {
+          await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
+        }
+        notifyAuthExpired();
+        return { synced: 0, remaining: queue.length };
+      }
+    }
 
-      let outcome = await postQueuedPingFetch(apiBaseUrl, currentToken, ping);
+    if (batchOutcome.kind === 'DONE') {
+      syncedCount += batchOutcome.synced;
+      batchOutcome.confirmedUuids.forEach((id) => processedUuids.add(id));
+      if (batchOutcome.isClockedIn === false && !dutyStopped) {
+        dutyStopped = true;
+        try {
+          const { stopTeacherBackgroundTracking } = await import('./backgroundLocation');
+          await stopTeacherBackgroundTracking();
+        } catch {
+          await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
+        }
+      }
+    } else if (batchOutcome.kind === 'RATE_LIMITED') {
+      gpsPingBackoffUntil = Date.now() + GPS_RATE_LIMIT_BACKOFF_MS;
+    } else if (batchOutcome.kind === 'NOT_FOUND') {
+      // Fallback for older servers without batch endpoint: post single pings in chronological order
+      const singleSlice = flushBatch.slice(0, 12);
+      for (let i = 0; i < singleSlice.length; i += 1) {
+        const ping: StoredCampusPingRecord = {
+          ...singleSlice[i],
+          ping_source: 'OFFLINE_QUEUE',
+        };
 
-      if (outcome === 'AUTH_EXPIRED') {
-        const refreshResult = await refreshAccessTokenDetailed();
-        if (
-          refreshResult.accessToken &&
-          isJwtString(refreshResult.accessToken) &&
-          refreshResult.accessToken !== currentToken
-        ) {
-          currentToken = refreshResult.accessToken;
-          outcome = await postQueuedPingFetch(apiBaseUrl, currentToken, ping);
-        } else if (refreshResult.rejectedByServer) {
-          await clearStoredAuthTokens({ preserveOfflineQueues: true }).catch(() => {});
+        let outcome = await postQueuedPingFetch(apiBaseUrl, currentToken, ping);
+
+        if (outcome === 'AUTH_EXPIRED') {
+          const refreshResult = await refreshAccessTokenDetailed(currentToken);
+          if (
+            refreshResult.accessToken &&
+            isJwtString(refreshResult.accessToken) &&
+            refreshResult.accessToken !== currentToken
+          ) {
+            currentToken = refreshResult.accessToken;
+            outcome = await postQueuedPingFetch(apiBaseUrl, currentToken, ping);
+          } else if (refreshResult.rejectedByServer) {
+            await clearStoredAuthTokens({ preserveOfflineQueues: true }).catch(() => {});
+            if (!dutyStopped) {
+              dutyStopped = true;
+              try {
+                const { stopTeacherBackgroundTracking } = await import('./backgroundLocation');
+                await stopTeacherBackgroundTracking();
+              } catch {
+                await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
+              }
+            }
+            notifyAuthExpired();
+            break;
+          }
+        }
+
+        if (outcome === 'OK') {
+          syncedCount += 1;
+          processedUuids.add(ping.client_ping_uuid);
+          continue;
+        }
+
+        if (outcome === 'OFF_DUTY') {
+          syncedCount += 1;
+          processedUuids.add(ping.client_ping_uuid);
           if (!dutyStopped) {
             dutyStopped = true;
             try {
@@ -1029,53 +1427,37 @@ export async function flushUnifiedOfflineGpsPings(): Promise<{
               await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
             }
           }
-          notifyAuthExpired();
+          continue;
+        }
+
+        if (outcome === 'DROP') {
+          processedUuids.add(ping.client_ping_uuid);
+          continue;
+        }
+
+        if (outcome === 'RATE_LIMITED') {
+          gpsPingBackoffUntil = Date.now() + GPS_RATE_LIMIT_BACKOFF_MS;
           break;
         }
-      }
 
-      if (outcome === 'OK') {
-        syncedCount += 1;
-        processedTimestamps.add(ping.gps_timestamp_ms);
-        continue;
-      }
-
-      if (outcome === 'OFF_DUTY') {
-        syncedCount += 1;
-        processedTimestamps.add(ping.gps_timestamp_ms);
-        if (!dutyStopped) {
-          dutyStopped = true;
-          try {
-            const { stopTeacherBackgroundTracking } = await import('./backgroundLocation');
-            await stopTeacherBackgroundTracking();
-          } catch {
-            await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
-          }
-        }
-        continue;
-      }
-
-      if (outcome === 'DROP') {
-        processedTimestamps.add(ping.gps_timestamp_ms);
-        continue;
-      }
-
-      if (outcome === 'RATE_LIMITED') {
-        gpsPingBackoffUntil = Date.now() + GPS_RATE_LIMIT_BACKOFF_MS;
         break;
       }
-
-      // Stop on transient error or unrecoverable auth expiry; keep remaining items ordered
-      break;
     }
 
-    if (processedTimestamps.size === 0) {
+    if (processedUuids.size === 0) {
       return { synced: 0, remaining: queue.length };
     }
 
+    if (await isSqliteAvailable()) {
+      await dbDeleteGpsPingsByUuid(Array.from(processedUuids));
+      const stillPending = await readRawUnifiedPings();
+      emitQueueChanged();
+      return { synced: syncedCount, remaining: stillPending.length };
+    }
+
     const latest = await readRawUnifiedPings();
-    const stillPending = latest.filter((item) => !processedTimestamps.has(item.gps_timestamp_ms));
-    await writeUnifiedPings(stillPending);
+    const stillPending = latest.filter((item) => !processedUuids.has(item.client_ping_uuid));
+    await AsyncStorage.setItem(UNIFIED_GPS_QUEUE_KEY, JSON.stringify(stillPending));
     emitQueueChanged();
 
     return { synced: syncedCount, remaining: stillPending.length };
@@ -1101,16 +1483,28 @@ export async function queueOfflineAction(
   }
 
   try {
-    const queue = await readQueueSafe();
-    queue.push({
-      id: `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    const item: OfflineQueueItem = {
+      id: makeOfflineUuid(),
       endpoint: safeEndpoint,
       method,
       payload,
       timestamp: Date.now(),
       retryCount: 0,
+    };
+    const savedInDb = await dbInsertAction({
+      id: item.id,
+      created_at: item.timestamp,
+      endpoint: item.endpoint,
+      method: item.method,
+      payload_json: JSON.stringify(item.payload),
+      retry_count: 0,
     });
-    await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+    if (!savedInDb) {
+      const queue = await readQueueSafe();
+      queue.push(item);
+      await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+    }
+    emitQueueChanged();
   } catch {}
 }
 
@@ -1122,6 +1516,10 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
   errorMessage?: string;
 }> {
   if (isSyncing) {
+    return { synced: 0, remaining: await getUnsyncedCount() };
+  }
+
+  if (!(await isDeviceConnected())) {
     return { synced: 0, remaining: await getUnsyncedCount() };
   }
 
@@ -1143,7 +1541,7 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
       : await syncOfflineQrScans();
     totalSynced += qrResult.synced;
 
-    // 2. Chronologically flush the unified offline GPS ping queue
+    // 2. Chronologically batch-flush the unified offline GPS ping queue
     const pingResult = await flushUnifiedOfflineGpsPings();
     totalSynced += pingResult.synced;
 
@@ -1161,12 +1559,18 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
 
     const snapshotIds = new Set(queue.map((item) => item.id));
     const remaining: OfflineQueueItem[] = [];
+    const doneIds: string[] = [];
+    const retryUpdates: Array<{ id: string; retryCount: number }> = [];
 
     for (let i = 0; i < queue.length; i += 1) {
       const item = queue[i];
-      if (!isAllowedRelativeEndpoint(item?.endpoint)) continue;
+      if (!isAllowedRelativeEndpoint(item?.endpoint)) {
+        doneIds.push(item.id);
+        continue;
+      }
       if (isPingEndpoint(item.endpoint)) {
         await enqueueOfflineHeartbeat(item.payload as QueuedCampusPingPayload);
+        doneIds.push(item.id);
         continue;
       }
 
@@ -1179,19 +1583,42 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
           await apiClient.post(item.endpoint, item.payload, { timeout: 7000 });
         }
         totalSynced += 1;
+        doneIds.push(item.id);
       } catch (err: unknown) {
         const status = (err as { response?: { status?: number } })?.response?.status;
         if (status === 401) {
           remaining.push(...queue.slice(i));
           break;
         }
-        if (status === 400 || status === 403 || status === 404 || status === 409) continue;
+        if (status === 400 || status === 403 || status === 404 || status === 409) {
+          doneIds.push(item.id);
+          continue;
+        }
 
         const nextRetry = (item.retryCount || 0) + 1;
         if (nextRetry < MAX_RETRY_ATTEMPTS) {
           remaining.push({ ...item, retryCount: nextRetry });
+          retryUpdates.push({ id: item.id, retryCount: nextRetry });
+        } else {
+          doneIds.push(item.id);
         }
       }
+    }
+
+    if (await isSqliteAvailable()) {
+      await dbDeleteActionsById(doneIds);
+      for (const upd of retryUpdates) {
+        await dbUpdateActionRetry(upd.id, upd.retryCount);
+      }
+      const leftActions = (await readQueueSafe()).length;
+      emitQueueChanged();
+      return {
+        synced: totalSynced,
+        alreadySynced: qrResult.alreadySynced,
+        rejected: qrResult.rejected,
+        remaining: leftActions + qrResult.remaining + pingResult.remaining,
+        errorMessage: qrResult.errorMessage,
+      };
     }
 
     const latestQueue = await readQueueSafe();
@@ -1199,6 +1626,7 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
     const nextQueue = [...remaining, ...newlyAdded];
 
     await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(nextQueue));
+    emitQueueChanged();
     return {
       synced: totalSynced,
       alreadySynced: qrResult.alreadySynced,
@@ -1215,6 +1643,7 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
 
 export async function clearOfflineQueue(): Promise<void> {
   try {
+    await dbClearAllOfflineTables();
     await AsyncStorage.multiRemove([
       UNIFIED_GPS_QUEUE_KEY,
       LEGACY_BG_GPS_QUEUE_KEY,
@@ -1227,6 +1656,7 @@ export async function clearOfflineQueue(): Promise<void> {
 
 export async function clearAllOfflineQueuesAndCaches(): Promise<void> {
   try {
+    await dbClearAllOfflineTables();
     await AsyncStorage.multiRemove([
       UNIFIED_GPS_QUEUE_KEY,
       LEGACY_BG_GPS_QUEUE_KEY,

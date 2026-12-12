@@ -16,7 +16,12 @@ from rest_framework import renderers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.selectors import get_teacher_section_ids, resolve_teacher_for_user
+from apps.accounts.selectors import (
+    get_adviser_section_ids,
+    get_dept_head_section_ids,
+    get_teacher_section_ids,
+    resolve_teacher_for_user,
+)
 from apps.accounts.services import unlock_all_locked_accounts
 from apps.attendance.loafing_detector import detect_daily_student_loafing
 from apps.school.selectors import get_school_metadata
@@ -28,6 +33,7 @@ from common.permissions import (
     IsTeacherOrLeader,
     get_user_role,
     is_admin_or_principal,
+    is_department_head,
     is_school_leader,
 )
 from common.validators import parse_positive_int, require_json_object
@@ -133,11 +139,21 @@ def _parse_month_int(raw, default: int) -> int:
 
 
 def _authorize_section_access(user, section_id: int) -> bool:
-    if is_school_leader(user):
+    """
+    Enforces strict DepEd SF1/SF2 section access:
+    - ADMIN / PRINCIPAL: school-wide access.
+    - DEPT_HEAD: strictly sections inside their own department.
+    - TEACHER: strictly sections they advise as Homeroom Class Adviser.
+    """
+    if is_admin_or_principal(user):
         return True
     teacher = resolve_teacher_for_user(user)
+    if not teacher:
+        return False
+    if is_department_head(user):
+        return section_id in get_dept_head_section_ids(teacher)
     return bool(
-        teacher and teacher.can_handle_classes and section_id in get_teacher_section_ids(teacher)
+        teacher.can_handle_classes and section_id in get_adviser_section_ids(teacher)
     )
 
 
@@ -1683,7 +1699,7 @@ class SdgImpactView(APIView):
 
 
 class SystemStatusView(APIView):
-    permission_classes = [IsTeacherOrLeader]
+    permission_classes = [IsSchoolLeader]
 
     def get(self, request):
         return Response(get_system_status())

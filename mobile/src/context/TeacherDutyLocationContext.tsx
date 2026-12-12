@@ -19,7 +19,7 @@ import React, {
 import { AppState, DeviceEventEmitter, type AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
-import { apiClient } from '../api/client';
+import { apiClient, isDeviceConnected } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { useAuth } from './AuthContext';
 import { getFriendlyErrorMessage } from '../constants/theme';
@@ -32,9 +32,13 @@ import {
   toTimeInputValue,
 } from '../utils/formatters';
 import {
+  GEOFENCE_CACHE_KEY,
   isTeacherOnDutyStored,
   setTeacherOnDutyFlag,
+  setUiForegroundMounted,
+  startTeacherBackgroundTracking,
   stopTeacherBackgroundTracking,
+  syncNativeCampusGeofenceRegion,
 } from '../services/backgroundLocation';
 import {
   ADAPTIVE_PING_INTERVAL_MS,
@@ -124,7 +128,6 @@ type HeartbeatServerReply = {
   message?: string;
 };
 
-const GEOFENCE_CACHE_KEY = 'attendsure_cached_geofence';
 const OVERVIEW_DEDUPE_MS = 2500;
 const LAST_KNOWN_MAX_AGE_MS = 60_000;
 const LAST_KNOWN_MAX_ACCURACY_METERS = 250;
@@ -320,8 +323,17 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
     await AsyncStorage.setItem('attendsure_teacher_on_duty', nextOnDuty ? 'true' : 'false').catch(
       () => {}
     );
-    void setTeacherOnDutyFlag(nextOnDuty).catch(() => {});
-  }, []);
+    void setTeacherOnDutyFlag(
+      nextOnDuty,
+      boundary && boundary.latitude !== null && boundary.longitude !== null
+        ? {
+            latitude: boundary.latitude,
+            longitude: boundary.longitude,
+            radius_meters: boundary.radius_meters,
+          }
+        : null
+    ).catch(() => {});
+  }, [boundary]);
 
   const transmitDutyHeartbeat = useCallback(
     async (coords?: LiveGpsCoords | null, force = false): Promise<void> => {
@@ -338,7 +350,7 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
       }
 
       const startedAt = Date.now();
-      const cooldownToleranceMs = Math.max(0, ADAPTIVE_PING_INTERVAL_MS - 2000);
+      const cooldownToleranceMs = Math.max(0, ADAPTIVE_PING_INTERVAL_MS - 5000);
       if (
         !force &&
         lastHeartbeatSentRef.current !== 0 &&
@@ -365,7 +377,7 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
               let loc: Location.LocationObject | null = null;
               try {
                 loc = await Location.getCurrentPositionAsync({
-                  accuracy: Location.Accuracy.High,
+                  accuracy: force ? Location.Accuracy.High : Location.Accuracy.Balanced,
                 });
               } catch {
                 loc = await Location.getLastKnownPositionAsync({
@@ -430,10 +442,12 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
           if (!isMountedRef.current) return;
           const res = rawRes as HeartbeatServerReply;
 
-          // Only stamp lastHeartbeatSentRef & verified lastPingTime when the server actually accepted the ping
-          if (res.zone_status !== 'THROTTLED' && !res.isQueuedOffline) {
+          // Stamp lastHeartbeatSentRef when accepted by server OR saved offline so we always keep the 2.5-min pace
+          if (res.zone_status !== 'THROTTLED') {
             lastHeartbeatSentRef.current = startedAt;
-            setLastPingTime(format12HourTime(getServerNow()));
+            if (!res.isQueuedOffline) {
+              setLastPingTime(format12HourTime(getServerNow()));
+            }
           }
 
           // Do not overwrite duty or zone state when the server ignored a sudden GPS jump
@@ -505,6 +519,17 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
     const activeUser = userRef.current;
     if (!activeUser) return false;
 
+    const online = await isDeviceConnected();
+    if (!online) {
+      const storedDuty = await isTeacherOnDutyStored().catch(() => isOnDutyRef.current);
+      if (isMountedRef.current) {
+        isOnDutyRef.current = storedDuty;
+        setIsOnDuty(storedDuty);
+        setLoadingOverview(false);
+      }
+      return storedDuty;
+    }
+
     const now = Date.now();
     if (overviewInFlightRef.current && now - lastOverviewFetchRef.current < OVERVIEW_DEDUPE_MS) {
       return overviewInFlightRef.current;
@@ -575,8 +600,12 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
           await AsyncStorage.setItem('attendsure_teacher_on_duty', 'true').catch(() => {});
           if (!wasOnDuty) {
             void setTeacherOnDutyFlag(true).catch(() => {});
+          } else {
+            void syncNativeCampusGeofenceRegion().catch(() => {});
           }
-        } else {
+        } else if (overviewRes?.data) {
+          // Only turn off local duty state when the server explicitly confirmed off-duty;
+          // if the phone is offline (overviewRes is null), preserve storedDuty!
           await stopTeacherBackgroundTracking().catch(() => {});
         }
         return effectiveDuty;
@@ -595,8 +624,10 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
   // Clean up pending requests when unmounted
   useEffect(() => {
     isMountedRef.current = true;
+    setUiForegroundMounted(true);
     return () => {
       isMountedRef.current = false;
+      setUiForegroundMounted(false);
       overviewAbortRef.current?.abort();
     };
   }, []);
@@ -622,15 +653,38 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
       return;
     }
 
-    void AsyncStorage.getItem(GEOFENCE_CACHE_KEY)
-      .then((cached) => {
-        if (!cached || !isMountedRef.current) return;
-        const parsed = JSON.parse(cached);
-        if (parsed && typeof parsed === 'object') {
-          setBoundary(parseBoundarySnapshot(parsed as Record<string, unknown>));
+    void Promise.all([
+      AsyncStorage.getItem(GEOFENCE_CACHE_KEY).catch(() => null),
+      isTeacherOnDutyStored(),
+    ]).then(([cached, storedDuty]) => {
+      if (!isMountedRef.current) return;
+      let cachedSnap: CampusBoundarySnapshot | null = null;
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          if (parsed && typeof parsed === 'object') {
+            cachedSnap = parseBoundarySnapshot(parsed as Record<string, unknown>);
+            setBoundary(cachedSnap);
+          }
+        } catch {}
+      }
+      // Restore on-duty state and native foreground/geofence tracking right away (even offline or after reboot)
+      if (storedDuty) {
+        isOnDutyRef.current = true;
+        setIsOnDuty(true);
+        const coordsOverride =
+          cachedSnap && cachedSnap.latitude !== null && cachedSnap.longitude !== null
+            ? {
+                latitude: cachedSnap.latitude,
+                longitude: cachedSnap.longitude,
+                radius_meters: cachedSnap.radius_meters,
+              }
+            : null;
+        if (appStateRef.current === 'active') {
+          void startTeacherBackgroundTracking(coordsOverride).catch(() => {});
         }
-      })
-      .catch(() => {});
+      }
+    });
 
     void refreshCampusOverview().then((onDutyNow) => {
       if (onDutyNow && isMountedRef.current && appStateRef.current === 'active') {
@@ -646,7 +700,7 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
       if (wasInactive && activeNow && isMountedRef.current) {
         void refreshCampusOverview().then((onDutyNow) => {
           if (onDutyNow && isMountedRef.current) {
-            // Respect the 45-second interval so pulling down quick settings never bursts pings
+            // Respect the 2.5-minute interval so pulling down quick settings never bursts pings
             void transmitDutyHeartbeat(null, false);
           }
         });
@@ -703,9 +757,9 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
           acceptSafeGpsReading(toLiveCoords(quickFix), false);
         }
 
-        // Follow up with a fresh high-accuracy fix
+        // Follow up with a balanced battery-friendly initial fix (Time In/Out acquires high precision on demand)
         const initial = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High,
+          accuracy: Location.Accuracy.Balanced,
         }).catch(() => null);
         if (!active) return;
         if (initial) {
@@ -715,9 +769,9 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
         if (!active) return;
         const sub = await Location.watchPositionAsync(
           {
-            accuracy: Location.Accuracy.High,
-            timeInterval: 8000,
-            distanceInterval: 5,
+            accuracy: Location.Accuracy.Balanced,
+            timeInterval: ADAPTIVE_PING_INTERVAL_MS,
+            distanceInterval: 25,
           },
           (position) => {
             if (!active) return;

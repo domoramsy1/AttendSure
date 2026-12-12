@@ -4,9 +4,14 @@
 from django.core.cache import cache
 from django.db.models import Count, Q
 
-from apps.accounts.selectors import get_teacher_section_ids, resolve_teacher_for_user
+from apps.accounts.selectors import (
+    get_adviser_section_ids,
+    get_dept_head_period_ids,
+    get_scoped_section_ids_for_user,
+    resolve_teacher_for_user,
+)
 from common.media import build_media_url, save_base64_logo_to_disk
-from common.permissions import is_school_leader
+from common.permissions import is_admin_or_principal, is_department_head, is_school_leader
 from .models import ClassPeriod, SchoolSettings, SchoolYear, Section
 
 SCHOOL_META_CACHE_KEY = "school:metadata:raw"
@@ -169,12 +174,11 @@ def get_sections_for_user(user, *, include_inactive: bool = False):
         )
         .order_by("grade_level__level_number", "name")
     )
-    if not is_school_leader(user):
-        teacher = resolve_teacher_for_user(user)
-        if teacher and teacher.can_handle_classes:
-            qs = qs.filter(id__in=get_teacher_section_ids(teacher))
-        else:
-            qs = qs.none()
+    scoped_sec_ids = get_scoped_section_ids_for_user(
+        user, include_historical=bool(include_inactive)
+    )
+    if scoped_sec_ids is not None:
+        qs = qs.filter(id__in=scoped_sec_ids)
     return qs
 
 
@@ -204,12 +208,21 @@ def get_class_periods_for_user(
         active_sy = SchoolYear.objects.filter(is_active=True).only("id").first()
         if active_sy:
             qs = qs.filter(section__school_year_id=active_sy.id)
-    if not is_school_leader(user):
+    if not is_admin_or_principal(user):
         teacher = resolve_teacher_for_user(user)
-        if teacher and teacher.can_handle_classes:
-            qs = qs.filter(
-                Q(teacher=teacher) | Q(section_id__in=get_teacher_section_ids(teacher))
-            ).distinct()
+        if is_department_head(user):
+            if teacher:
+                qs = qs.filter(id__in=get_dept_head_period_ids(teacher)).distinct()
+            else:
+                qs = qs.none()
+        elif teacher and teacher.can_handle_classes:
+            advised_sec_ids = get_adviser_section_ids(
+                teacher, include_historical=bool(include_inactive or include_all_years)
+            )
+            if advised_sec_ids:
+                qs = qs.filter(Q(teacher=teacher) | Q(section_id__in=advised_sec_ids)).distinct()
+            else:
+                qs = qs.filter(teacher=teacher).distinct()
         else:
             qs = qs.none()
     return qs
