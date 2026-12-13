@@ -538,6 +538,9 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
     if (overviewInFlightRef.current && now - lastOverviewFetchRef.current < OVERVIEW_DEDUPE_MS) {
       return overviewInFlightRef.current;
     }
+    if (!force && lastOverviewFetchRef.current > 0 && now - lastOverviewFetchRef.current < OVERVIEW_DEDUPE_MS) {
+      return isOnDutyRef.current;
+    }
     if (
       !force &&
       lastOverviewSuccessRef.current > 0 &&

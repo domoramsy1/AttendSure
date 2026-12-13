@@ -34,7 +34,6 @@ from .serializers import (
     CampusBoundaryInputSerializer,
     ManualTimeLogInputSerializer,
     ManualTimeLogReviewSerializer,
-    OfflinePingBatchSerializer,
     TeacherGpsPingSerializer,
 )
 from .services import (
@@ -104,11 +103,71 @@ class OfflinePingSyncView(APIView):
     throttle_classes = [GpsPingThrottle]
 
     def post(self, request):
-        serializer = OfflinePingBatchSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        body = require_json_object(request.data)
+        raw_pings = body.get("pings")
+        if not isinstance(raw_pings, list) or len(raw_pings) == 0:
+            return Response(
+                {"error": "A non-empty list of pings is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(raw_pings) > 500:
+            return Response(
+                {"error": "At most 500 offline pings can be synced per request."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        valid_pings: list[dict] = []
+        invalid_results: list[dict] = []
+        for raw_item in raw_pings:
+            item_uuid = None
+            if isinstance(raw_item, dict):
+                raw_u = raw_item.get("client_ping_uuid")
+                if raw_u not in (None, ""):
+                    item_uuid = str(raw_u).strip()[:64]
+            item_serializer = TeacherGpsPingSerializer(data=raw_item)
+            if item_serializer.is_valid():
+                valid_pings.append(item_serializer.validated_data)
+            else:
+                first_reason = "Invalid offline location record format."
+                for field_err in item_serializer.errors.values():
+                    if isinstance(field_err, list) and field_err:
+                        first_reason = str(field_err[0])
+                        break
+                    if isinstance(field_err, str) and field_err.strip():
+                        first_reason = field_err.strip()
+                        break
+                invalid_results.append(
+                    {
+                        "client_ping_uuid": item_uuid,
+                        "status": "rejected",
+                        "error_code": "INVALID_PING",
+                        "reason": first_reason,
+                    }
+                )
+
+        if not valid_pings:
+            teacher = resolve_teacher_for_user(request.user)
+            if not teacher:
+                raise AppError(
+                    "NO_TEACHER_PROFILE",
+                    "No active teacher profile is linked to this account.",
+                    403,
+                )
+            return Response(
+                {
+                    "ok": True,
+                    "synced_count": 0,
+                    "already_synced_count": 0,
+                    "rejected_count": len(invalid_results),
+                    "is_clocked_in": None,
+                    "results": invalid_results,
+                },
+                status=status.HTTP_200_OK,
+            )
+
         result = sync_offline_teacher_pings(
             user=request.user,
-            pings_data=serializer.validated_data["pings"],
+            pings_data=valid_pings,
             header_device_id=(
                 request.headers.get("X-Device-UUID")
                 or request.headers.get("X-Device-ID")
@@ -116,6 +175,9 @@ class OfflinePingSyncView(APIView):
             ),
             request=request,
         )
+        if invalid_results:
+            result["rejected_count"] = int(result.get("rejected_count", 0)) + len(invalid_results)
+            result["results"] = list(result.get("results") or []) + invalid_results
         return Response(result, status=status.HTTP_200_OK)
 
 

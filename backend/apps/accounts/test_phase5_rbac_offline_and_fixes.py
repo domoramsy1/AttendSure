@@ -294,6 +294,41 @@ class Phase5RbacOfflineAndFixesTests(APITestCase):
         self.assertEqual(res2.data["already_synced_count"], 3)
         self.assertEqual(TeacherLocationPing.objects.filter(teacher=self.teacher_a).count(), 3)
 
+        # One malformed ping in a batch must NOT reject valid pings with HTTP 400
+        u4 = str(uuid.uuid4())
+        u_bad = str(uuid.uuid4())
+        mixed_payload = {
+            "pings": [
+                {
+                    "client_ping_uuid": u_bad,
+                    "latitude": "not-a-number",
+                    "longitude": 124.6567,
+                    "device_id": "DEV-OFF-BATCH-1",
+                    "device_model": "X" * 150,
+                    "ping_source": "OFFLINE_QUEUE",
+                    "recorded_at": (now - timedelta(minutes=8)).isoformat(),
+                },
+                {
+                    "client_ping_uuid": u4,
+                    "latitude": 8.4858,
+                    "longitude": 124.6567,
+                    "accuracy_meters": 10.0,
+                    "device_id": "DEV-OFF-BATCH-1",
+                    "network_type": "NONE",
+                    "app_state": "CLOSED",
+                    "ping_source": "OFFLINE_QUEUE",
+                    "recorded_at": (now - timedelta(minutes=5)).isoformat(),
+                },
+            ]
+        }
+        res3 = self.client.post("/api/v1/campus/pings/offline-sync/", mixed_payload, format="json")
+        self.assertEqual(res3.status_code, 200, res3.data)
+        self.assertEqual(res3.data["synced_count"], 1)
+        self.assertEqual(res3.data["rejected_count"], 1)
+        statuses_by_uuid = {r["client_ping_uuid"]: r["status"] for r in res3.data["results"]}
+        self.assertEqual(statuses_by_uuid.get(u4), "synced")
+        self.assertEqual(statuses_by_uuid.get(u_bad), "rejected")
+
     def test_phase4_my_attendance_history_xls_and_doc_show_on_leave_count(self):
         today = timezone.localdate()
         TeacherDailyAttendance.objects.create(

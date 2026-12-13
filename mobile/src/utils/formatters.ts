@@ -1,6 +1,8 @@
 // AttendSure Mobile - Shared Asia/Manila 12-Hour Time, Server Clock Sync & Distance Formatters
 // File: D:\AttendSure\mobile\src\utils\formatters.ts
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 export interface FormatTimeOptions {
   includeSeconds?: boolean;
   fallback?: string;
@@ -37,8 +39,31 @@ const HAS_TZ_SUFFIX_RE = /(Z|[+-]\d{2}:?\d{2})$/i;
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 
+const SERVER_CLOCK_OFFSET_KEY = 'attendsure_server_clock_offset_ms';
 let serverClockOffsetMs = 0;
 let hasServerClockSync = false;
+let lastPersistedOffsetMs = 0;
+let lastPersistedOffsetAt = 0;
+let clockHydrated = false;
+
+/**
+ * Loads the last known school server clock offset from local storage so
+ * offline app restarts keep QR scan and GPS timestamps aligned with the server.
+ */
+export async function hydratePersistedServerClockOffset(): Promise<void> {
+  if (clockHydrated) return;
+  clockHydrated = true;
+  try {
+    const raw = await AsyncStorage.getItem(SERVER_CLOCK_OFFSET_KEY);
+    if (!raw || hasServerClockSync) return;
+    const parsed = Number(raw);
+    // Sanity bound: ignore corrupted offsets larger than 10 years
+    if (Number.isFinite(parsed) && Math.abs(parsed) <= 10 * 365 * 86_400_000) {
+      serverClockOffsetMs = Math.round(parsed);
+      lastPersistedOffsetMs = serverClockOffsetMs;
+    }
+  } catch {}
+}
 
 /**
  * Syncs the app's reference clock offset to the school server so displayed times,
@@ -49,11 +74,20 @@ export function syncServerClockFromMs(serverTimeMs: unknown): void {
   if (!Number.isFinite(parsed) || parsed < 1_577_836_800_000) return;
   const nextOffset = parsed - Date.now();
   if (!hasServerClockSync || Math.abs(nextOffset - serverClockOffsetMs) >= 2000) {
-    serverClockOffsetMs = nextOffset;
+    serverClockOffsetMs = Math.round(nextOffset);
   } else {
     serverClockOffsetMs = Math.round(serverClockOffsetMs * 0.7 + nextOffset * 0.3);
   }
   hasServerClockSync = true;
+  const now = Date.now();
+  if (
+    Math.abs(serverClockOffsetMs - lastPersistedOffsetMs) >= 5000 ||
+    now - lastPersistedOffsetAt >= 120_000
+  ) {
+    lastPersistedOffsetMs = serverClockOffsetMs;
+    lastPersistedOffsetAt = now;
+    void AsyncStorage.setItem(SERVER_CLOCK_OFFSET_KEY, String(serverClockOffsetMs)).catch(() => {});
+  }
 }
 
 export function syncServerClockFromHeaders(

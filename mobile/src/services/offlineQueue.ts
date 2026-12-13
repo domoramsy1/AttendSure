@@ -10,6 +10,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { AxiosRequestConfig } from 'axios';
 import * as Crypto from 'expo-crypto';
 import { DeviceEventEmitter } from 'react-native';
 import {
@@ -20,6 +21,7 @@ import {
   isJwtString,
   notifyAuthExpired,
   refreshAccessTokenDetailed,
+  setDeviceConnectivityHint,
 } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { cleanUrl, getServerBaseUrl, SERVER_URL_STORAGE_KEY } from './configService';
@@ -53,10 +55,15 @@ const OFFLINE_QUEUE_KEY = 'attendsure_offline_queue';
 const OFFLINE_QR_SCANS_KEY = 'attendsure_offline_qr_scans';
 const OFFLINE_CLASS_LISTS_KEY = 'attendsure_cached_class_lists_v1';
 
+type OfflineAwareRequestConfig = AxiosRequestConfig & {
+  _bypassOfflineCheck?: boolean;
+};
+
 const MAX_RETRY_ATTEMPTS = 8;
 const MAX_QR_PERMANENT_RETRIES = 3;
 const MAX_QUEUED_GPS_PINGS = 2000;
 const MAX_GPS_PINGS_PER_FLUSH = 200;
+const MAX_GPS_FLUSH_ROUNDS = 5;
 const GPS_RATE_LIMIT_BACKOFF_MS = 60000;
 const MAX_HEARTBEAT_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -287,7 +294,9 @@ function normalizeStoredPing(
     recorded_at: recordedAtIso,
     zone_status: raw.zone_status ? String(raw.zone_status).trim().toUpperCase() : null,
     device_id: String(raw.device_id ?? raw.client_device_id ?? '').trim(),
-    device_model: raw.device_model ? String(raw.device_model).trim().slice(0, 120) : null,
+    device_model: raw.device_model
+      ? String(raw.device_model).replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 100)
+      : null,
     battery_percent: batteryPercent,
     is_charging: typeof raw.is_charging === 'boolean' ? raw.is_charging : null,
     is_low_power_mode: typeof raw.is_low_power_mode === 'boolean' ? raw.is_low_power_mode : null,
@@ -767,6 +776,7 @@ async function ensureLegacyGpsQueuesMigrated(): Promise<void> {
 }
 
 export async function getQueuedQrScans(): Promise<QueuedQrScan[]> {
+  await ensureLegacyGpsQueuesMigrated();
   return readQrScansSafe();
 }
 
@@ -795,6 +805,7 @@ export async function enqueueOfflineQrScanDetailed(
   scan: QueuedQrScan
 ): Promise<{ count: number; alreadyQueued: boolean; entry: QueuedQrScan }> {
   try {
+    await ensureLegacyGpsQueuesMigrated();
     const current = await readQrScansSafe();
     const eventId = String(scan.client_event_id || scan.client_scan_uuid).trim();
     const scanDay = getLocalScanDayStamp(scan.scanned_at);
@@ -827,6 +838,8 @@ export async function enqueueOfflineQrScanDetailed(
     if (!savedInDb) {
       current.push(normalizedEntry);
       await AsyncStorage.setItem(OFFLINE_QR_SCANS_KEY, JSON.stringify(current));
+      // Allow the next SQLite read/sync to re-import this fallback record once SQLite recovers
+      legacyMigrated = false;
     }
     emitQueueChanged();
     return { count: savedInDb ? current.length + 1 : current.length, alreadyQueued: false, entry: normalizedEntry };
@@ -855,13 +868,14 @@ interface ServerOfflineSyncPayload {
   results?: ServerOfflineItemResult[];
 }
 
-export async function syncOfflineQrScans(): Promise<{
+export async function syncOfflineQrScans(options?: { forceAttempt?: boolean }): Promise<{
   synced: number;
   alreadySynced: number;
   rejected: number;
   remaining: number;
   errorMessage?: string;
 }> {
+  const forceAttempt = Boolean(options?.forceAttempt);
   if (isSyncingQr) {
     const current = await readQrScansSafe();
     return { synced: 0, alreadySynced: 0, rejected: 0, remaining: current.length };
@@ -872,7 +886,7 @@ export async function syncOfflineQrScans(): Promise<{
   if (scans.length === 0) {
     return { synced: 0, alreadySynced: 0, rejected: 0, remaining: 0 };
   }
-  if (!(await isDeviceConnected())) {
+  if (!forceAttempt && !(await isDeviceConnected())) {
     return {
       synced: 0,
       alreadySynced: 0,
@@ -898,11 +912,16 @@ export async function syncOfflineQrScans(): Promise<{
   });
 
   try {
+    const reqConfig: OfflineAwareRequestConfig = {
+      timeout: 15000,
+      ...(forceAttempt ? { _bypassOfflineCheck: true } : {}),
+    };
     const res = await apiClient.post<ServerOfflineSyncPayload>(
       ENDPOINTS.ATTENDANCE_OFFLINE_SYNC,
       { scans: apiScans },
-      { timeout: 15000 }
+      reqConfig
     );
+    setDeviceConnectivityHint(true);
     const data = res.data || {};
     const itemResults = Array.isArray(data.results) ? data.results : [];
 
@@ -994,15 +1013,17 @@ export async function syncOfflineQrScans(): Promise<{
           : undefined,
     };
   } catch (err: unknown) {
-    const status = (err as { response?: { status?: number } })?.response?.status;
+    const errObj = err as { code?: string; response?: { status?: number } };
+    const status = errObj?.response?.status;
 
-    if (status === 401) {
+    if (status === 401 || errObj?.code === 'ERR_AUTH_REQUIRED') {
       return {
         synced: 0,
         alreadySynced: 0,
         rejected: 0,
         remaining: scans.length,
-        errorMessage: 'Session needs refresh before syncing. Retrying shortly.',
+        errorMessage:
+          'Your sign-in session needs to be refreshed. Sign in again to upload your saved scans — all saved records remain safe on this phone.',
       };
     }
 
@@ -1116,6 +1137,7 @@ export async function enqueueOfflineHeartbeat(payload: QueuedCampusPingPayload):
       const current = await readRawUnifiedPings();
       const next = pruneAndSortPings([...current, normalized]);
       await AsyncStorage.setItem(UNIFIED_GPS_QUEUE_KEY, JSON.stringify(next));
+      legacyMigrated = false;
       emitQueueChanged();
       return next.length;
     }
@@ -1223,7 +1245,19 @@ type BatchPingOutcome =
       confirmedUuids: Set<string>;
       isClockedIn: boolean | null;
     }
+  | { kind: 'BAD_BATCH' | 'FORBIDDEN'; detail?: string }
   | { kind: 'AUTH_EXPIRED' | 'RATE_LIMITED' | 'NOT_FOUND' | 'RETRY' };
+
+async function extractFetchErrorDetail(response: Response): Promise<string | undefined> {
+  try {
+    const data = (await response.json()) as Record<string, unknown> | null;
+    if (!data || typeof data !== 'object') return undefined;
+    const raw = data.message || data.detail || data.error;
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 async function postBatchPingsFetch(
   apiBaseUrl: string,
@@ -1255,6 +1289,7 @@ async function postBatchPingsFetch(
     syncServerClockFromHeaders(response.headers);
 
     if (response.ok) {
+      setDeviceConnectivityHint(true);
       const data = (await response.json().catch(() => null)) as OfflinePingBatchResponse | null;
       const results = Array.isArray(data?.results) ? data.results : [];
       if (results.length === 0) {
@@ -1285,6 +1320,12 @@ async function postBatchPingsFetch(
     if (response.status === 401) return { kind: 'AUTH_EXPIRED' };
     if (response.status === 429) return { kind: 'RATE_LIMITED' };
     if (response.status === 404) return { kind: 'NOT_FOUND' };
+    if (response.status === 400) {
+      return { kind: 'BAD_BATCH', detail: await extractFetchErrorDetail(response) };
+    }
+    if (response.status === 403) {
+      return { kind: 'FORBIDDEN', detail: await extractFetchErrorDetail(response) };
+    }
     return { kind: 'RETRY' };
   } catch {
     return { kind: 'RETRY' };
@@ -1298,103 +1339,166 @@ async function postBatchPingsFetch(
  * `client_ping_uuid`, `ping_source: 'OFFLINE_QUEUE'`, original `recorded_at`,
  * `gps_timestamp_ms`, and every phone health field.
  */
-export async function flushUnifiedOfflineGpsPings(): Promise<{
+export async function flushUnifiedOfflineGpsPings(options?: { forceAttempt?: boolean }): Promise<{
   synced: number;
   remaining: number;
+  errorMessage?: string;
 }> {
-  if (isFlushingPings || Date.now() < gpsPingBackoffUntil) {
+  const forceAttempt = Boolean(options?.forceAttempt);
+  if (isFlushingPings || (!forceAttempt && Date.now() < gpsPingBackoffUntil)) {
     const current = await readRawUnifiedPings();
     return { synced: 0, remaining: current.length };
   }
 
   await ensureLegacyGpsQueuesMigrated();
-  const queue = await readRawUnifiedPings();
-  if (queue.length === 0) {
+  const initialQueue = await readRawUnifiedPings();
+  if (initialQueue.length === 0) {
     return { synced: 0, remaining: 0 };
   }
 
-  if (!(await isDeviceConnected())) {
-    return { synced: 0, remaining: queue.length };
+  if (!forceAttempt && !(await isDeviceConnected())) {
+    return { synced: 0, remaining: initialQueue.length };
   }
 
   isFlushingPings = true;
   let syncedCount = 0;
+  let errorMessage: string | undefined;
 
   try {
     const [apiBaseUrl, initialToken] = await Promise.all([
       resolveBackgroundServerBase(),
-      getValidAccessToken(false),
+      getValidAccessToken(false, { forceAttempt }),
     ]);
 
     if (!apiBaseUrl || !initialToken || !isJwtString(initialToken)) {
-      return { synced: 0, remaining: queue.length };
+      return {
+        synced: 0,
+        remaining: initialQueue.length,
+        errorMessage: !apiBaseUrl
+          ? 'Could not resolve the school server address yet.'
+          : 'Your sign-in session expired. Sign in again to upload your saved location checks.',
+      };
     }
 
     let currentToken = initialToken;
     let dutyStopped = false;
-    const processedUuids = new Set<string>();
-    const flushBatch = queue.slice(0, MAX_GPS_PINGS_PER_FLUSH);
 
-    // Primary path: single chronological batch POST to /api/v1/campus/pings/offline-sync/
-    let batchOutcome = await postBatchPingsFetch(apiBaseUrl, currentToken, flushBatch);
-    if (batchOutcome.kind === 'AUTH_EXPIRED') {
-      const refreshResult = await refreshAccessTokenDetailed(currentToken);
-      if (
-        refreshResult.accessToken &&
-        isJwtString(refreshResult.accessToken) &&
-        refreshResult.accessToken !== currentToken
-      ) {
-        currentToken = refreshResult.accessToken;
-        batchOutcome = await postBatchPingsFetch(apiBaseUrl, currentToken, flushBatch);
-      } else if (refreshResult.rejectedByServer) {
-        await clearStoredAuthTokens({ preserveOfflineQueues: true }).catch(() => {});
-        try {
-          const { stopTeacherBackgroundTracking } = await import('./backgroundLocation');
-          await stopTeacherBackgroundTracking();
-        } catch {
-          await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
+    for (let round = 0; round < MAX_GPS_FLUSH_ROUNDS; round += 1) {
+      const queue = await readRawUnifiedPings();
+      if (queue.length === 0) break;
+
+      const processedUuids = new Set<string>();
+      const flushBatch = queue.slice(0, MAX_GPS_PINGS_PER_FLUSH);
+
+      // Primary path: single chronological batch POST to /api/v1/campus/pings/offline-sync/
+      let batchOutcome = await postBatchPingsFetch(apiBaseUrl, currentToken, flushBatch);
+      if (batchOutcome.kind === 'AUTH_EXPIRED') {
+        const refreshResult = await refreshAccessTokenDetailed(currentToken, {
+          forceAttempt,
+          fromUnauthorizedResponse: true,
+        });
+        if (
+          refreshResult.accessToken &&
+          isJwtString(refreshResult.accessToken) &&
+          refreshResult.accessToken !== currentToken
+        ) {
+          currentToken = refreshResult.accessToken;
+          batchOutcome = await postBatchPingsFetch(apiBaseUrl, currentToken, flushBatch);
+        } else if (refreshResult.rejectedByServer) {
+          await clearStoredAuthTokens({ preserveOfflineQueues: true }).catch(() => {});
+          try {
+            const { stopTeacherBackgroundTracking } = await import('./backgroundLocation');
+            await stopTeacherBackgroundTracking();
+          } catch {
+            await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
+          }
+          notifyAuthExpired();
+          return {
+            synced: syncedCount,
+            remaining: queue.length,
+            errorMessage:
+              'Your sign-in session expired. Sign in again to upload your saved records — all records remain safe on this phone.',
+          };
+        } else {
+          errorMessage = 'Could not refresh your sign-in session right now. Saved records will retry automatically.';
+          break;
         }
-        notifyAuthExpired();
-        return { synced: 0, remaining: queue.length };
       }
-    }
 
-    if (batchOutcome.kind === 'DONE') {
-      syncedCount += batchOutcome.synced;
-      batchOutcome.confirmedUuids.forEach((id) => processedUuids.add(id));
-      if (batchOutcome.isClockedIn === false && !dutyStopped) {
-        dutyStopped = true;
-        try {
-          const { stopTeacherBackgroundTracking } = await import('./backgroundLocation');
-          await stopTeacherBackgroundTracking();
-        } catch {
-          await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
+      if (batchOutcome.kind === 'DONE') {
+        syncedCount += batchOutcome.synced;
+        batchOutcome.confirmedUuids.forEach((id) => processedUuids.add(id));
+        if (batchOutcome.isClockedIn === false && !dutyStopped) {
+          dutyStopped = true;
+          try {
+            const { stopTeacherBackgroundTracking } = await import('./backgroundLocation');
+            await stopTeacherBackgroundTracking();
+          } catch {
+            await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
+          }
         }
-      }
-    } else if (batchOutcome.kind === 'RATE_LIMITED') {
-      gpsPingBackoffUntil = Date.now() + GPS_RATE_LIMIT_BACKOFF_MS;
-    } else if (batchOutcome.kind === 'NOT_FOUND') {
-      // Fallback for older servers without batch endpoint: post single pings in chronological order
-      const singleSlice = flushBatch.slice(0, 12);
-      for (let i = 0; i < singleSlice.length; i += 1) {
-        const ping: StoredCampusPingRecord = {
-          ...singleSlice[i],
-          ping_source: 'OFFLINE_QUEUE',
-        };
+      } else if (batchOutcome.kind === 'RATE_LIMITED') {
+        gpsPingBackoffUntil = Date.now() + GPS_RATE_LIMIT_BACKOFF_MS;
+        errorMessage = 'The school server is busy right now. Saved location checks will retry automatically.';
+        break;
+      } else if (batchOutcome.kind === 'FORBIDDEN') {
+        errorMessage =
+          batchOutcome.detail ||
+          'Could not upload saved campus location checks for this account right now.';
+        break;
+      } else if (batchOutcome.kind === 'NOT_FOUND' || batchOutcome.kind === 'BAD_BATCH') {
+        // Fallback for older servers OR a batch containing one malformed item:
+        // submit individually in chronological order so valid pings still upload and only bad ones are dropped.
+        const singleSlice = flushBatch.slice(0, 20);
+        for (let i = 0; i < singleSlice.length; i += 1) {
+          const ping: StoredCampusPingRecord = {
+            ...singleSlice[i],
+            ping_source: 'OFFLINE_QUEUE',
+          };
 
-        let outcome = await postQueuedPingFetch(apiBaseUrl, currentToken, ping);
+          let outcome = await postQueuedPingFetch(apiBaseUrl, currentToken, ping);
 
-        if (outcome === 'AUTH_EXPIRED') {
-          const refreshResult = await refreshAccessTokenDetailed(currentToken);
-          if (
-            refreshResult.accessToken &&
-            isJwtString(refreshResult.accessToken) &&
-            refreshResult.accessToken !== currentToken
-          ) {
-            currentToken = refreshResult.accessToken;
-            outcome = await postQueuedPingFetch(apiBaseUrl, currentToken, ping);
-          } else if (refreshResult.rejectedByServer) {
-            await clearStoredAuthTokens({ preserveOfflineQueues: true }).catch(() => {});
+          if (outcome === 'AUTH_EXPIRED') {
+            const refreshResult = await refreshAccessTokenDetailed(currentToken, {
+              forceAttempt,
+              fromUnauthorizedResponse: true,
+            });
+            if (
+              refreshResult.accessToken &&
+              isJwtString(refreshResult.accessToken) &&
+              refreshResult.accessToken !== currentToken
+            ) {
+              currentToken = refreshResult.accessToken;
+              outcome = await postQueuedPingFetch(apiBaseUrl, currentToken, ping);
+            } else if (refreshResult.rejectedByServer) {
+              await clearStoredAuthTokens({ preserveOfflineQueues: true }).catch(() => {});
+              if (!dutyStopped) {
+                dutyStopped = true;
+                try {
+                  const { stopTeacherBackgroundTracking } = await import('./backgroundLocation');
+                  await stopTeacherBackgroundTracking();
+                } catch {
+                  await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
+                }
+              }
+              notifyAuthExpired();
+              errorMessage =
+                'Your sign-in session expired. Sign in again to upload your saved records.';
+              break;
+            }
+          }
+
+          if (outcome === 'OK') {
+            setDeviceConnectivityHint(true);
+            syncedCount += 1;
+            processedUuids.add(ping.client_ping_uuid);
+            continue;
+          }
+
+          if (outcome === 'OFF_DUTY') {
+            setDeviceConnectivityHint(true);
+            syncedCount += 1;
+            processedUuids.add(ping.client_ping_uuid);
             if (!dutyStopped) {
               dutyStopped = true;
               try {
@@ -1404,66 +1508,59 @@ export async function flushUnifiedOfflineGpsPings(): Promise<{
                 await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
               }
             }
-            notifyAuthExpired();
+            continue;
+          }
+
+          if (outcome === 'DROP') {
+            processedUuids.add(ping.client_ping_uuid);
+            continue;
+          }
+
+          if (outcome === 'RATE_LIMITED') {
+            gpsPingBackoffUntil = Date.now() + GPS_RATE_LIMIT_BACKOFF_MS;
+            errorMessage =
+              'The school server is busy right now. Saved location checks will retry automatically.';
             break;
           }
-        }
 
-        if (outcome === 'OK') {
-          syncedCount += 1;
-          processedUuids.add(ping.client_ping_uuid);
-          continue;
-        }
-
-        if (outcome === 'OFF_DUTY') {
-          syncedCount += 1;
-          processedUuids.add(ping.client_ping_uuid);
-          if (!dutyStopped) {
-            dutyStopped = true;
-            try {
-              const { stopTeacherBackgroundTracking } = await import('./backgroundLocation');
-              await stopTeacherBackgroundTracking();
-            } catch {
-              await AsyncStorage.setItem('attendsure_teacher_on_duty', 'false').catch(() => {});
-            }
-          }
-          continue;
-        }
-
-        if (outcome === 'DROP') {
-          processedUuids.add(ping.client_ping_uuid);
-          continue;
-        }
-
-        if (outcome === 'RATE_LIMITED') {
-          gpsPingBackoffUntil = Date.now() + GPS_RATE_LIMIT_BACKOFF_MS;
           break;
         }
+      } else {
+        errorMessage = 'Could not reach the school server yet. Saved records will retry automatically.';
+        break;
+      }
 
+      if (processedUuids.size === 0) {
+        break;
+      }
+
+      if (await isSqliteAvailable()) {
+        await dbDeleteGpsPingsByUuid(Array.from(processedUuids));
+      } else {
+        const latest = await readRawUnifiedPings();
+        const stillPending = latest.filter((item) => !processedUuids.has(item.client_ping_uuid));
+        await AsyncStorage.setItem(UNIFIED_GPS_QUEUE_KEY, JSON.stringify(stillPending));
+      }
+      emitQueueChanged();
+
+      if (queue.length <= flushBatch.length) {
         break;
       }
     }
 
-    if (processedUuids.size === 0) {
-      return { synced: 0, remaining: queue.length };
-    }
-
-    if (await isSqliteAvailable()) {
-      await dbDeleteGpsPingsByUuid(Array.from(processedUuids));
-      const stillPending = await readRawUnifiedPings();
-      emitQueueChanged();
-      return { synced: syncedCount, remaining: stillPending.length };
-    }
-
-    const latest = await readRawUnifiedPings();
-    const stillPending = latest.filter((item) => !processedUuids.has(item.client_ping_uuid));
-    await AsyncStorage.setItem(UNIFIED_GPS_QUEUE_KEY, JSON.stringify(stillPending));
-    emitQueueChanged();
-
-    return { synced: syncedCount, remaining: stillPending.length };
+    const finalRemaining = (await readRawUnifiedPings()).length;
+    return {
+      synced: syncedCount,
+      remaining: finalRemaining,
+      errorMessage: syncedCount === 0 ? errorMessage : undefined,
+    };
   } catch {
     const current = await readRawUnifiedPings();
-    return { synced: syncedCount, remaining: current.length };
+    return {
+      synced: syncedCount,
+      remaining: current.length,
+      errorMessage: 'Could not reach the school server yet. Saved records will retry automatically.',
+    };
   } finally {
     isFlushingPings = false;
   }
@@ -1483,6 +1580,7 @@ export async function queueOfflineAction(
   }
 
   try {
+    await ensureLegacyGpsQueuesMigrated();
     const item: OfflineQueueItem = {
       id: makeOfflineUuid(),
       endpoint: safeEndpoint,
@@ -1503,23 +1601,28 @@ export async function queueOfflineAction(
       const queue = await readQueueSafe();
       queue.push(item);
       await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+      legacyMigrated = false;
     }
     emitQueueChanged();
   } catch {}
 }
 
-export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Promise<{
+export async function syncOfflineQueue(options?: {
+  skipQrSync?: boolean;
+  forceAttempt?: boolean;
+}): Promise<{
   synced: number;
   alreadySynced?: number;
   rejected?: number;
   remaining: number;
   errorMessage?: string;
 }> {
+  const forceAttempt = Boolean(options?.forceAttempt);
   if (isSyncing) {
     return { synced: 0, remaining: await getUnsyncedCount() };
   }
 
-  if (!(await isDeviceConnected())) {
+  if (!forceAttempt && !(await isDeviceConnected())) {
     return { synced: 0, remaining: await getUnsyncedCount() };
   }
 
@@ -1538,11 +1641,11 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
           remaining: (await readQrScansSafe()).length,
           errorMessage: undefined as string | undefined,
         }
-      : await syncOfflineQrScans();
+      : await syncOfflineQrScans({ forceAttempt });
     totalSynced += qrResult.synced;
 
     // 2. Chronologically batch-flush the unified offline GPS ping queue
-    const pingResult = await flushUnifiedOfflineGpsPings();
+    const pingResult = await flushUnifiedOfflineGpsPings({ forceAttempt });
     totalSynced += pingResult.synced;
 
     // 3. Sync general non-ping queued actions
@@ -1553,7 +1656,7 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
         alreadySynced: qrResult.alreadySynced,
         rejected: qrResult.rejected,
         remaining: qrResult.remaining + pingResult.remaining,
-        errorMessage: qrResult.errorMessage,
+        errorMessage: qrResult.errorMessage || pingResult.errorMessage,
       };
     }
 
@@ -1561,6 +1664,13 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
     const remaining: OfflineQueueItem[] = [];
     const doneIds: string[] = [];
     const retryUpdates: Array<{ id: string; retryCount: number }> = [];
+    let actionErrorMessage: string | undefined;
+    let syncedAttendanceActions = 0;
+
+    const actionReqConfig: OfflineAwareRequestConfig = {
+      timeout: 12000,
+      ...(forceAttempt ? { _bypassOfflineCheck: true } : {}),
+    };
 
     for (let i = 0; i < queue.length; i += 1) {
       const item = queue[i];
@@ -1576,17 +1686,24 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
 
       try {
         if (item.method === 'PUT') {
-          await apiClient.put(item.endpoint, item.payload, { timeout: 7000 });
+          await apiClient.put(item.endpoint, item.payload, actionReqConfig);
         } else if (item.method === 'PATCH') {
-          await apiClient.patch(item.endpoint, item.payload, { timeout: 7000 });
+          await apiClient.patch(item.endpoint, item.payload, actionReqConfig);
         } else {
-          await apiClient.post(item.endpoint, item.payload, { timeout: 7000 });
+          await apiClient.post(item.endpoint, item.payload, actionReqConfig);
         }
+        setDeviceConnectivityHint(true);
         totalSynced += 1;
+        if (item.endpoint.toLowerCase().includes('attendance/')) {
+          syncedAttendanceActions += 1;
+        }
         doneIds.push(item.id);
       } catch (err: unknown) {
-        const status = (err as { response?: { status?: number } })?.response?.status;
-        if (status === 401) {
+        const errObj = err as { code?: string; response?: { status?: number } };
+        const status = errObj?.response?.status;
+        if (status === 401 || errObj?.code === 'ERR_AUTH_REQUIRED') {
+          actionErrorMessage =
+            'Your sign-in session expired. Sign in again to upload your saved records.';
           remaining.push(...queue.slice(i));
           break;
         }
@@ -1595,6 +1712,8 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
           continue;
         }
 
+        actionErrorMessage =
+          'Could not reach the school server yet. Saved records will retry automatically.';
         const nextRetry = (item.retryCount || 0) + 1;
         if (nextRetry < MAX_RETRY_ATTEMPTS) {
           remaining.push({ ...item, retryCount: nextRetry });
@@ -1603,6 +1722,12 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
           doneIds.push(item.id);
         }
       }
+    }
+
+    if (syncedAttendanceActions > 0) {
+      DeviceEventEmitter.emit('attendsure:attendance-updated', {
+        syncedCount: syncedAttendanceActions,
+      });
     }
 
     if (await isSqliteAvailable()) {
@@ -1617,7 +1742,7 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
         alreadySynced: qrResult.alreadySynced,
         rejected: qrResult.rejected,
         remaining: leftActions + qrResult.remaining + pingResult.remaining,
-        errorMessage: qrResult.errorMessage,
+        errorMessage: qrResult.errorMessage || pingResult.errorMessage || actionErrorMessage,
       };
     }
 
@@ -1632,7 +1757,7 @@ export async function syncOfflineQueue(options?: { skipQrSync?: boolean }): Prom
       alreadySynced: qrResult.alreadySynced,
       rejected: qrResult.rejected,
       remaining: nextQueue.length + qrResult.remaining + pingResult.remaining,
-      errorMessage: qrResult.errorMessage,
+      errorMessage: qrResult.errorMessage || pingResult.errorMessage || actionErrorMessage,
     };
   } catch {
     return { synced: totalSynced, remaining: await getUnsyncedCount() };

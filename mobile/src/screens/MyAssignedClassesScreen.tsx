@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { apiClient } from '../api/client';
 import { ENDPOINTS } from '../api/endpoints';
 import { useAuth } from '../context/AuthContext';
+import { useOfflineSync } from '../context/OfflineSyncContext';
 import { useThemeMode } from '../context/ThemeContext';
 import { cleanText, getFriendlyErrorMessage, type ThemePalette } from '../constants/theme';
 import { canScanStudentQr, isSchoolLeader } from '../utils/permissions';
@@ -27,6 +28,7 @@ import { getServerBaseUrl } from '../services/configService';
 import {
   cacheMobileClassLists,
   getCachedMobileClassLists,
+  queueOfflineAction,
   type CachedMobileClassPeriod,
 } from '../services/offlineQueue';
 import { CachedImage } from '../components/common/CachedImage';
@@ -173,6 +175,7 @@ export const MyAssignedClassesScreen: React.FC<MyAssignedClassesScreenProps> = (
   onOpenScanner,
 }) => {
   const { user } = useAuth();
+  const { isOnline } = useOfflineSync();
   const { palette, fonts } = useThemeMode();
   const styles = useMemo(() => createStyles(palette, fonts), [palette, fonts]);
 
@@ -351,10 +354,47 @@ export const MyAssignedClassesScreen: React.FC<MyAssignedClassesScreenProps> = (
   const handleManualAttendanceChange = async (st: ClassStudentItem, nextStatus: string) => {
     if (!selectedClass || savingStudentId === st.id) return;
     setSavingStudentId(st.id);
+    const periodId = selectedClass.is_homeroom_fallback
+      ? undefined
+      : (selectedClass.schedule_id ?? undefined);
+    const todayDate = getManilaDateString(getServerNow());
+    const activeClassKey = makeClassKey(selectedClass);
+
+    const saveManualOffline = async () => {
+      await queueOfflineAction(
+        ENDPOINTS.ATTENDANCE_LOGS,
+        {
+          student_id: st.id,
+          ...(periodId ? { schedule_id: periodId } : {}),
+          status: nextStatus,
+          attendance_date: todayDate,
+        },
+        'POST'
+      );
+      if (!mountedRef.current) return;
+      setClasses((prev) =>
+        prev.map((cls) =>
+          makeClassKey(cls) !== activeClassKey
+            ? cls
+            : {
+                ...cls,
+                students: cls.students.map((item) =>
+                  item.id === st.id ? { ...item, attendance_status: nextStatus } : item
+                ),
+              }
+        )
+      );
+      showNotice(
+        'Saved Offline',
+        `${st.name} was marked ${nextStatus} on this phone. It will sync automatically when internet returns.`
+      );
+    };
+
     try {
-      const periodId = selectedClass.is_homeroom_fallback
-        ? undefined
-        : (selectedClass.schedule_id ?? undefined);
+      if (!isOnline) {
+        await saveManualOffline();
+        return;
+      }
       if (st.attendance_record_id) {
         await apiClient.put(ENDPOINTS.ATTENDANCE_LOGS, {
           id: st.attendance_record_id,
@@ -365,11 +405,17 @@ export const MyAssignedClassesScreen: React.FC<MyAssignedClassesScreenProps> = (
           student_id: st.id,
           schedule_id: periodId,
           status: nextStatus,
+          attendance_date: todayDate,
         });
       }
       DeviceEventEmitter.emit('attendsure:attendance-updated');
       await fetchClasses(true);
     } catch (err: unknown) {
+      const httpStatus = (err as { response?: { status?: number } })?.response?.status;
+      if (!httpStatus || httpStatus === 429 || httpStatus >= 500) {
+        await saveManualOffline();
+        return;
+      }
       showNotice(
         'Attendance Update Failed',
         getFriendlyErrorMessage(err, 'Could not save attendance status right now.')

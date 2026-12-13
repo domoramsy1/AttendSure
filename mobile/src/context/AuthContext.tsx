@@ -32,6 +32,7 @@ import { stopPassivePresenceTracking } from '../services/backgroundLocation';
 import { getOrCreateDeviceUuid } from '../services/deviceService';
 import { getRealDeviceModel, resetTelemetryState } from '../services/telemetryService';
 import { clearAllOfflineQueuesAndCaches, resetOfflineQueueState } from '../services/offlineQueue';
+import { hydratePersistedServerClockOffset } from '../utils/formatters';
 import {
   clearPrivateOfflineMedia,
   prefetchMobileOfflineBundle,
@@ -164,6 +165,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isRefreshingRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
   const abortRef = useRef<AbortController | null>(null);
+  const userRef = useRef<AuthenticatedUser | null>(user);
+  userRef.current = user;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -215,6 +218,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const restoreSession = async () => {
       try {
+        await hydratePersistedServerClockOffset().catch(() => {});
         // Read locally first without waiting on network so Airplane Mode opens instantly
         const [storedAccess, storedRefresh, cachedUserStr] = await Promise.all([
           readStoredAccessToken(),
@@ -287,8 +291,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       lastAppState = nextState;
       if (becameActive) {
         void Promise.all([hasStoredJwtSession(), isDeviceConnected()])
-          .then(([hasSession, connected]) => {
-            if (!hasSession || !connected || !isMountedRef.current) return;
+          .then(async ([hasSession, connected]) => {
+            if (!isMountedRef.current) return;
+            if (!hasSession) {
+              // Retry once after brief pause for Android KeyStore wakeup before clearing zombie UI state
+              await new Promise((resolve) => setTimeout(resolve, 80));
+              const retryHasSession = await hasStoredJwtSession().catch(() => false);
+              if (!retryHasSession && userRef.current && isMountedRef.current && connected) {
+                setToken(null);
+                setUser(null);
+              }
+              return;
+            }
+            if (!connected) return;
             return getValidAccessToken(false).then((fresh) => {
               if (fresh && isMountedRef.current) {
                 setToken((prev) => (prev === fresh ? prev : fresh));

@@ -423,7 +423,9 @@ async function handleIncomingLocation(
     let outcome = await postSinglePing(apiBaseUrl, authToken, payload);
     let sessionRevoked = false;
     if (outcome === 'AUTH_EXPIRED') {
-      const refreshResult = await refreshAccessTokenDetailed(authToken);
+      const refreshResult = await refreshAccessTokenDetailed(authToken, {
+        fromUnauthorizedResponse: true,
+      });
       if (
         refreshResult.accessToken &&
         isJwtString(refreshResult.accessToken) &&

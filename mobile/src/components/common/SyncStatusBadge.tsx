@@ -6,6 +6,7 @@ import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'rea
 import { Ionicons } from '@expo/vector-icons';
 import { useThemeMode } from '../../context/ThemeContext';
 import { useOfflineSync } from '../../context/OfflineSyncContext';
+import { showNotice } from '../../utils/helpers';
 import type { ThemePalette } from '../../constants/theme';
 
 export interface SyncStatusBadgeProps {
@@ -44,8 +45,20 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
 
   const handlePress = async () => {
     if (!canTapSync) return;
+    const hadPending = pendingCount > 0;
     const res = await syncNow(true);
-    onSyncComplete?.(res.synced, res.remaining);
+    if (onSyncComplete) {
+      onSyncComplete(res.synced, res.remaining);
+      return;
+    }
+    if (res.synced > 0) {
+      showNotice(
+        'Saved Data Uploaded',
+        `Uploaded ${res.synced} saved ${res.synced === 1 ? 'record' : 'records'} to the school server.${res.remaining > 0 ? ` Remaining on phone: ${res.remaining}.` : ''}`
+      );
+    } else if (res.errorMessage && (hadPending || res.remaining > 0)) {
+      showNotice('Offline Sync Status', res.errorMessage);
+    }
   };
 
   return (

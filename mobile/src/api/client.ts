@@ -69,9 +69,11 @@ export function setDeviceConnectivityHint(connected: boolean): void {
 function ensureConnectivityListener(): void {
   if (connectivityListenerAttached || Platform.OS === 'web') return;
   connectivityListenerAttached = true;
+  let hasPrimaryNetInfo = false;
   try {
     const netInfo = getNetInfoModule();
     if (netInfo && typeof netInfo.addEventListener === 'function') {
+      hasPrimaryNetInfo = true;
       netInfo.addEventListener((state) => {
         if (state.type === 'none' || state.isConnected === false) {
           liveConnectedState = false;
@@ -81,15 +83,17 @@ function ensureConnectivityListener(): void {
       });
     }
   } catch {}
-  try {
-    Network.addNetworkStateListener((state) => {
-      if (state.type === Network.NetworkStateType.NONE || state.isConnected === false) {
-        liveConnectedState = false;
-      } else if (state.isConnected === true) {
-        liveConnectedState = true;
-      }
-    });
-  } catch {}
+  if (!hasPrimaryNetInfo) {
+    try {
+      Network.addNetworkStateListener((state) => {
+        if (state.type === Network.NetworkStateType.NONE || state.isConnected === false) {
+          liveConnectedState = false;
+        } else if (state.isConnected === true) {
+          liveConnectedState = true;
+        }
+      });
+    } catch {}
+  }
 }
 
 /**
@@ -515,14 +519,24 @@ export interface TokenRefreshResult {
 
 let inFlightRefreshPromise: Promise<TokenRefreshResult> | null = null;
 
+export interface TokenRefreshOptions {
+  forceAttempt?: boolean;
+  fromUnauthorizedResponse?: boolean;
+}
+
 /**
  * Exchanges the stored JWT refresh token for a fresh JWT access token.
- * Distinguishes server rejection (HTTP 400/401/403) from offline/network errors
+ * Distinguishes server rejection (HTTP 401) from offline/network errors
  * so Airplane Mode or temporary signal drops never log the teacher out.
+ * When online and Django explicitly returned HTTP 401 while no refresh token
+ * exists anywhere on the device, marks the session expired (preserving offline queues)
+ * so the app never stays stuck in an unauthenticated 401 loop.
  */
 export async function refreshAccessTokenDetailed(
-  failedAccessToken?: string | null
+  failedAccessToken?: string | null,
+  options: TokenRefreshOptions = {}
 ): Promise<TokenRefreshResult> {
+  const { forceAttempt = false, fromUnauthorizedResponse = false } = options;
   const cleanFailedAccess = sanitizeToken(failedAccessToken);
   if (cleanFailedAccess) {
     const currentAccess = await readStoredAccessToken();
@@ -543,8 +557,8 @@ export async function refreshAccessTokenDetailed(
   const refreshStartGeneration = authSessionGeneration;
 
   inFlightRefreshPromise = (async (): Promise<TokenRefreshResult> => {
-    // Never attempt remote token refresh while Wi-Fi and mobile data are off!
-    const connected = await isDeviceConnected();
+    // Never attempt remote token refresh while Wi-Fi and mobile data are off unless explicitly forced
+    const connected = forceAttempt ? true : await isDeviceConnected();
     if (!connected) {
       return { accessToken: null, rejectedByServer: false, offline: true };
     }
@@ -552,11 +566,15 @@ export async function refreshAccessTokenDetailed(
     let refreshToken = await readStoredRefreshToken();
     if (!refreshToken) {
       // Retry once after brief pause in case Android KeyStore was waking up from screen lock
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await new Promise((resolve) => setTimeout(resolve, 80));
       refreshToken = await readStoredRefreshToken();
     }
     if (!refreshToken) {
-      // Never auto-logout on a transient KeyStore read miss — treat as temporarily unavailable
+      if (fromUnauthorizedResponse) {
+        // Server confirmed 401 while online and no refresh token exists to recover the session
+        return { accessToken: null, rejectedByServer: true, offline: false };
+      }
+      // Never auto-logout on a transient KeyStore read miss without a live 401 confirmation
       return { accessToken: null, rejectedByServer: false, offline: true };
     }
 
@@ -579,6 +597,7 @@ export async function refreshAccessTokenDetailed(
       );
 
       syncServerClockFromHeaders(res.headers as Record<string, unknown>);
+      setDeviceConnectivityHint(true);
 
       // Never overwrite tokens if the user signed out or switched accounts while refresh was in flight
       if (authSessionGeneration !== refreshStartGeneration) {
@@ -633,13 +652,16 @@ export async function refreshAccessToken(): Promise<string | null> {
  * Returns a valid JWT access token, silently refreshing when expiring soon.
  * Falls back to the stored token while offline so Airplane Mode never wipes the session.
  */
-export async function getValidAccessToken(forceRefresh = false): Promise<string | null> {
+export async function getValidAccessToken(
+  forceRefresh = false,
+  options: TokenRefreshOptions = {}
+): Promise<string | null> {
   const startGeneration = authSessionGeneration;
   const access = await readStoredAccessToken();
   if (!forceRefresh && access && isJwtString(access) && !isJwtExpiringSoon(access)) {
     return access;
   }
-  const refreshed = await refreshAccessTokenDetailed(forceRefresh ? null : access);
+  const refreshed = await refreshAccessTokenDetailed(forceRefresh ? null : access, options);
   if (refreshed.accessToken) return refreshed.accessToken;
   if (refreshed.rejectedByServer && authSessionGeneration === startGeneration) {
     await clearStoredAuthTokens({ preserveOfflineQueues: true }).catch(() => {});
@@ -683,19 +705,37 @@ export const apiClient = axios.create({
   },
 });
 
+function isPublicUnauthenticatedPath(url: string): boolean {
+  const lower = url.toLowerCase();
+  return (
+    isAuthLifecyclePath(lower) ||
+    lower.includes('/health/db') ||
+    lower.includes('/public-branding') ||
+    lower.includes('/demo-status') ||
+    lower.includes('/demo-login')
+  );
+}
+
 apiClient.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
+    const extConfig = config as InternalAxiosRequestConfig & {
+      _bypassOfflineCheck?: boolean;
+    };
+
     // 0. Fast-fail cleanly when Wi-Fi and mobile data are off so background timers
     // never open dead OkHttp sockets, DNS threads, or 8-second hangs while offline.
-    const onlineNow = liveConnectedState === true ? true : await isDeviceConnected();
-    if (!onlineNow) {
-      return Promise.reject(
-        new AxiosError(
-          'Offline mode — phone has no active internet connection.',
-          'ERR_OFFLINE',
-          config
-        )
-      );
+    // Manual "Sync Now" / forced reconnect attempts may bypass stale NetInfo cache.
+    if (!extConfig._bypassOfflineCheck) {
+      const onlineNow = liveConnectedState === true ? true : await isDeviceConnected();
+      if (!onlineNow) {
+        return Promise.reject(
+          new AxiosError(
+            'Offline mode — phone has no active internet connection.',
+            'ERR_OFFLINE',
+            config
+          )
+        );
+      }
     }
 
     // 1. Resolve and sanitize base URL (guarantees no trailing slashes or /api)
@@ -733,9 +773,26 @@ apiClient.interceptors.request.use(
       config.headers &&
       !config.headers.Authorization
     ) {
-      const token = await getValidAccessToken(false);
+      const token = await getValidAccessToken(false, {
+        forceAttempt: Boolean(extConfig._bypassOfflineCheck),
+      });
       if (token && isJwtString(token)) {
         config.headers.Authorization = `Bearer ${token}`;
+      } else if (!isPublicUnauthenticatedPath(resolvedPath)) {
+        // Guard against zombie unauthenticated 401 request storms when tokens were already
+        // revoked/cleared (e.g., by a background task). Retry KeyStore once before failing cleanly.
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        const hasSession = await hasStoredJwtSession().catch(() => false);
+        if (!hasSession) {
+          notifyAuthExpired();
+          return Promise.reject(
+            new AxiosError(
+              'Your sign-in session expired. Please sign in again — all saved offline records remain safe on this phone.',
+              'ERR_AUTH_REQUIRED',
+              config
+            )
+          );
+        }
       }
     }
 
@@ -746,6 +803,7 @@ apiClient.interceptors.request.use(
 
 apiClient.interceptors.response.use(
   (response) => {
+    setDeviceConnectivityHint(true);
     syncServerClockFromHeaders(response.headers as Record<string, unknown>);
     if (
       response.data &&
@@ -762,8 +820,13 @@ apiClient.interceptors.response.use(
       syncServerClockFromHeaders(error.response.headers as Record<string, unknown>);
     }
     // Never retry or invalidate server cache when a request was intentionally cancelled
-    // on unmount or short-circuited while the phone is offline.
-    if (axios.isCancel(error) || error.code === 'ERR_CANCELED' || error.code === 'ERR_OFFLINE') {
+    // on unmount or short-circuited while the phone is offline or unauthenticated.
+    if (
+      axios.isCancel(error) ||
+      error.code === 'ERR_CANCELED' ||
+      error.code === 'ERR_OFFLINE' ||
+      error.code === 'ERR_AUTH_REQUIRED'
+    ) {
       return Promise.reject(error);
     }
 
@@ -771,6 +834,7 @@ apiClient.interceptors.response.use(
       | (InternalAxiosRequestConfig & {
           _retryCount?: number;
           _authRefreshed?: boolean;
+          _bypassOfflineCheck?: boolean;
         })
       | undefined;
 
@@ -783,15 +847,18 @@ apiClient.interceptors.response.use(
 
         if (!originalRequest._authRefreshed) {
           originalRequest._authRefreshed = true;
-          const refreshOutcome = await refreshAccessTokenDetailed(failedAccessToken);
+          const refreshOutcome = await refreshAccessTokenDetailed(failedAccessToken, {
+            forceAttempt: Boolean(originalRequest._bypassOfflineCheck),
+            fromUnauthorizedResponse: true,
+          });
           if (refreshOutcome.accessToken) {
             originalRequest.headers = originalRequest.headers || ({} as InternalAxiosRequestConfig['headers']);
             setAuthorizationHeader(originalRequest.headers, refreshOutcome.accessToken);
             return apiClient(originalRequest);
           }
-          // Only sign out if the server explicitly rejected the refresh token for the CURRENT session —
-          // never on offline/network drop or a stale request from a prior login.
-          // Preserve unsynced offline QR scans so signing back in uploads them safely without data loss.
+          // Only sign out if the server explicitly rejected the refresh token (or no refresh token
+          // exists to recover a live server 401) for the CURRENT session — never on offline drops.
+          // Preserve unsynced offline QR scans & GPS pings so signing back in uploads them safely.
           if (refreshOutcome.rejectedByServer && authSessionGeneration === startGeneration) {
             await clearStoredAuthTokens({ preserveOfflineQueues: true });
             notifyAuthExpired();

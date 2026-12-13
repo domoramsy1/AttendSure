@@ -46,6 +46,7 @@ import {
   calculateDistanceMeters,
   formatDistanceMeters,
   resolveMediaUrl,
+  showNotice,
 } from '../utils/helpers';
 import { SyncStatusBadge } from '../components/common/SyncStatusBadge';
 import CampusAlertModal from '../components/dashboard/CampusAlertModal';
@@ -159,7 +160,7 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
   const {
     isOnline: netOnline,
     isSyncing: isSyncingQueue,
-    pendingQrCount: offlineCount,
+    pendingCount: offlineCount,
     syncNow,
     refreshCounts,
   } = useOfflineSync();
@@ -425,14 +426,31 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
       students: Array.isArray(item.students) ? item.students : [],
     }));
 
-  const flushOfflineRecords = useCallback(async () => {
+  const flushOfflineRecords = useCallback(async (manual = false) => {
     try {
-      const res = await syncNowRef.current(false);
-      if (isMounted.current && res.synced > 0) {
+      const res = await syncNowRef.current(manual);
+      if (!isMounted.current) return;
+      if (res.synced > 0) {
         setApiReachable(true);
       }
+      if (manual) {
+        showNotice(
+          res.synced > 0 ? 'Saved Records Uploaded' : 'Offline Sync Status',
+          res.synced > 0
+            ? `Uploaded ${res.synced} saved ${res.synced === 1 ? 'record' : 'records'}.${res.remaining > 0 ? ` Remaining on phone: ${res.remaining}.` : ''}`
+            : res.errorMessage ||
+                (res.remaining === 0
+                  ? 'All saved records are already synced with the school server.'
+                  : 'Your phone is still offline or reconnecting. Saved records remain safe on your phone and will sync automatically.')
+        );
+      }
     } catch {
-      // Keep unsynced count intact until next retry
+      if (manual && isMounted.current) {
+        showNotice(
+          'Offline Sync Status',
+          'Could not reach the school server right now. Saved records remain safe on this phone and will retry automatically.'
+        );
+      }
     }
   }, []);
 
@@ -999,7 +1017,7 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
         {offlineCount > 0 && (
           <TouchableOpacity
             style={styles.offlineBufferBanner}
-            onPress={() => void flushOfflineRecords()}
+            onPress={() => void flushOfflineRecords(true)}
             disabled={isSyncingQueue}
             activeOpacity={0.8}
           >

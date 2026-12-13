@@ -10,6 +10,10 @@ import { getValidAccessToken, isDeviceConnected, setDeviceConnectivityHint } fro
 import { ENDPOINTS } from '../api/endpoints';
 import { cleanUrl, getServerBaseUrl } from '../services/configService';
 import { canScanStudentQr } from '../utils/permissions';
+import {
+  hydratePersistedServerClockOffset,
+  syncServerClockFromHeaders,
+} from '../utils/formatters';
 import { playSoundFeedback } from '../utils/soundFeedback';
 import { prefetchMobileOfflineBundle } from '../utils/offlineMediaCache';
 import {
@@ -50,10 +54,10 @@ const OfflineSyncContext = createContext<OfflineSyncContextValue>({
   refreshCounts: async () => {},
 });
 
-const RECONNECT_COOLDOWN_MS = 5000;
+const RECONNECT_COOLDOWN_MS = 4000;
 const CLASS_CACHE_REFRESH_COOLDOWN_MS = 45000;
-const FOLLOW_UP_RETRY_DELAY_MS = 3000;
-const PERIODIC_RETRY_INTERVAL_MS = 30000;
+const FOLLOW_UP_RETRY_DELAYS_MS = [3000, 8000, 16000];
+const PERIODIC_RETRY_INTERVAL_MS = 20000;
 
 let cachedNetInfo: typeof NetInfoType | null | undefined;
 function getNetInfoModule(): typeof NetInfoType | null {
@@ -92,6 +96,10 @@ async function probeServerHealthQuick(): Promise<boolean> {
         headers: { Accept: 'application/json' },
         signal: controller.signal,
       });
+      syncServerClockFromHeaders(res.headers);
+      if (res.ok) {
+        setDeviceConnectivityHint(true);
+      }
       return res.ok;
     } finally {
       clearTimeout(timer);
@@ -123,6 +131,7 @@ export const OfflineSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const lastReconnectAtRef = useRef<number>(0);
   const lastClassCacheAtRef = useRef<number>(0);
   const followUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const followUpAttemptRef = useRef<number>(0);
 
   const refreshCounts = useCallback(async () => {
     try {
@@ -170,21 +179,23 @@ export const OfflineSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
 
         // Silently refresh the JWT access token FIRST (serialized mutex) before flushing queues
-        await getValidAccessToken(false).catch(() => null);
+        await getValidAccessToken(false, { forceAttempt }).catch(() => null);
 
         // 1. Upload queued student QR scans FIRST & independently so GPS pings never block them
-        const qrRes = await syncOfflineQrScans();
+        const qrRes = await syncOfflineQrScans({ forceAttempt });
 
         // 2. Chronologically batch-upload offline GPS telemetry pings & queued duty/pass actions
-        const otherRes = await syncOfflineQueue({ skipQrSync: true }).catch(() => ({
+        const otherRes = await syncOfflineQueue({ skipQrSync: true, forceAttempt }).catch(() => ({
           synced: 0,
-          failed: 0,
           remaining: 0,
+          errorMessage: undefined as string | undefined,
         }));
 
         await refreshCounts();
 
         if (qrRes.synced > 0 || otherRes.synced > 0) {
+          followUpAttemptRef.current = 0;
+          setDeviceConnectivityHint(true);
           isOnlineRef.current = true;
           if (isMountedRef.current) setIsOnline(true);
           void playSoundFeedback('sync_complete');
@@ -198,7 +209,7 @@ export const OfflineSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
           alreadySynced: qrRes.alreadySynced,
           rejected: qrRes.rejected,
           remaining: latestUnsynced,
-          errorMessage: qrRes.errorMessage,
+          errorMessage: qrRes.errorMessage || otherRes.errorMessage,
         };
       } catch {
         const current = await getUnsyncedCount().catch(() => 0);
@@ -222,15 +233,28 @@ export const OfflineSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
       clearTimeout(followUpTimerRef.current);
       followUpTimerRef.current = null;
     }
+    const attemptIdx = followUpAttemptRef.current;
+    if (attemptIdx >= FOLLOW_UP_RETRY_DELAYS_MS.length) {
+      return;
+    }
+    const delayMs = FOLLOW_UP_RETRY_DELAYS_MS[attemptIdx];
+    followUpAttemptRef.current = attemptIdx + 1;
     followUpTimerRef.current = setTimeout(() => {
       followUpTimerRef.current = null;
       if (!isMountedRef.current || !userRef.current) return;
-      void getUnsyncedCount().then((cnt) => {
-        if (cnt > 0 && isMountedRef.current) {
-          void syncNow(true);
+      void getUnsyncedCount().then(async (cnt) => {
+        if (cnt <= 0 || !isMountedRef.current) {
+          followUpAttemptRef.current = 0;
+          return;
+        }
+        const res = await syncNow(true);
+        if (res.remaining > 0 && isMountedRef.current) {
+          scheduleFollowUpSync();
+        } else {
+          followUpAttemptRef.current = 0;
         }
       });
-    }, FOLLOW_UP_RETRY_DELAY_MS);
+    }, delayMs);
   }, [syncNow]);
 
   const handleReconnect = useCallback(async () => {
@@ -246,6 +270,7 @@ export const OfflineSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
       return;
     }
     lastReconnectAtRef.current = now;
+    followUpAttemptRef.current = 0;
 
     // Quick lightweight server health probe before flushing queues
     const serverReady = await probeServerHealthQuick();
@@ -258,7 +283,7 @@ export const OfflineSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
 
     // Refresh JWT access token FIRST (serialized mutex) so all queued uploads succeed on first try
-    await getValidAccessToken(false).catch(() => null);
+    await getValidAccessToken(false, { forceAttempt: true }).catch(() => null);
     void refreshUserRef.current();
 
     if (
@@ -283,6 +308,7 @@ export const OfflineSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
   useEffect(() => {
     isMountedRef.current = true;
+    void hydratePersistedServerClockOffset();
     return () => {
       isMountedRef.current = false;
       if (followUpTimerRef.current) {
@@ -347,21 +373,23 @@ export const OfflineSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
     const netInfo = getNetInfoModule();
     let unsubscribeNetInfo: (() => void) | null = null;
+    let expoNetSub: { remove: () => void } | null = null;
     if (netInfo && typeof netInfo.addEventListener === 'function') {
       unsubscribeNetInfo = netInfo.addEventListener((state) => {
         handleConnectivityUpdate(evaluateNetworkOnline(state));
       });
+    } else {
+      expoNetSub = Network.addNetworkStateListener((state) => {
+        handleConnectivityUpdate(evaluateNetworkOnline(state));
+      });
     }
-
-    const expoNetSub = Network.addNetworkStateListener((state) => {
-      handleConnectivityUpdate(evaluateNetworkOnline(state));
-    });
 
     const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       if (nextState !== 'active' || !isMountedRef.current) return;
       void isDeviceConnected()
         .then((onlineNow) => {
           if (!isMountedRef.current) return;
+          setDeviceConnectivityHint(onlineNow);
           isOnlineRef.current = onlineNow;
           wasOfflineRef.current = !onlineNow;
           setIsOnline(onlineNow);
@@ -379,29 +407,34 @@ export const OfflineSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
     });
 
     const retryTimer = setInterval(() => {
-      // Skip polling completely while offline; NetInfo/Network/AppState listeners
-      // automatically trigger handleReconnect() the instant internet returns.
-      if (!isMountedRef.current || syncingRef.current || !userRef.current || !isOnlineRef.current) {
+      if (!isMountedRef.current || syncingRef.current || !userRef.current) {
         return;
       }
       void getUnsyncedCount()
         .then(async (cnt) => {
-          if (cnt <= 0 || !isMountedRef.current || !isOnlineRef.current) return;
+          if (cnt <= 0 || !isMountedRef.current) return;
+          // Always re-check live radio state when unsynced records exist so missed Android
+          // reconnect callbacks never leave queued scans or GPS pings stranded offline.
           const onlineNow = await isDeviceConnected();
           if (!isMountedRef.current) return;
           setDeviceConnectivityHint(onlineNow);
+          const cameOnline = !isOnlineRef.current && onlineNow;
           isOnlineRef.current = onlineNow;
           wasOfflineRef.current = !onlineNow;
           setIsOnline(onlineNow);
           if (!onlineNow) return;
-          void syncNow(false);
+          if (cameOnline) {
+            void handleReconnect();
+          } else {
+            void syncNow(true);
+          }
         })
         .catch(() => {});
     }, PERIODIC_RETRY_INTERVAL_MS);
 
     return () => {
       unsubscribeNetInfo?.();
-      expoNetSub.remove();
+      expoNetSub?.remove();
       appStateSub.remove();
       queueSub.remove();
       clearInterval(retryTimer);

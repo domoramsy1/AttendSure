@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Teammate Local Replica & Remote HTTPS Setup Guide
 
-**Document Version:** 1.0.1  
+**Document Version:** 1.0.2  
 **Last Updated:** December 12, 2026  
 **Target Remote Endpoint:** `https://attendsure.app` (Cloudflare Tunnel `cloudflared` + Native Nginx + Django + React + Expo Mobile)  
 **Primary Host OS:** Windows 10/11 (with full macOS & Linux teammate notes)  
