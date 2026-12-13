@@ -112,7 +112,7 @@ export interface TeacherDutyLocationValue {
   lastPingTime: string;
   pinging: boolean;
   loadingOverview: boolean;
-  refreshCampusOverview: () => Promise<boolean>;
+  refreshCampusOverview: (force?: boolean) => Promise<boolean>;
   checkCampusNow: (force?: boolean) => Promise<void>;
   setLocalOnDuty: (nextOnDuty: boolean) => Promise<void>;
 }
@@ -211,6 +211,8 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
   );
   const isOnDutyRef = useRef<boolean>(false);
   isOnDutyRef.current = isOnDuty;
+  const boundaryRef = useRef<CampusBoundarySnapshot | null>(null);
+  boundaryRef.current = boundary;
 
   const anchorCoordsRef = useRef<LiveGpsCoords | null>(null);
   const lastHeartbeatSentRef = useRef<number>(0);
@@ -218,6 +220,7 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
   const overviewAbortRef = useRef<AbortController | null>(null);
   const overviewInFlightRef = useRef<Promise<boolean> | null>(null);
   const lastOverviewFetchRef = useRef<number>(0);
+  const lastOverviewSuccessRef = useRef<number>(0);
 
   const applyStationaryFilter = useCallback((raw: LiveGpsCoords): LiveGpsCoords => {
     const anchor = anchorCoordsRef.current;
@@ -323,17 +326,18 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
     await AsyncStorage.setItem('attendsure_teacher_on_duty', nextOnDuty ? 'true' : 'false').catch(
       () => {}
     );
+    const currentBoundary = boundaryRef.current;
     void setTeacherOnDutyFlag(
       nextOnDuty,
-      boundary && boundary.latitude !== null && boundary.longitude !== null
+      currentBoundary && currentBoundary.latitude !== null && currentBoundary.longitude !== null
         ? {
-            latitude: boundary.latitude,
-            longitude: boundary.longitude,
-            radius_meters: boundary.radius_meters,
+            latitude: currentBoundary.latitude,
+            longitude: currentBoundary.longitude,
+            radius_meters: currentBoundary.radius_meters,
           }
         : null
     ).catch(() => {});
-  }, [boundary]);
+  }, []);
 
   const transmitDutyHeartbeat = useCallback(
     async (coords?: LiveGpsCoords | null, force = false): Promise<void> => {
@@ -515,7 +519,7 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
     [transmitDutyHeartbeat]
   );
 
-  const refreshCampusOverview = useCallback(async (): Promise<boolean> => {
+  const refreshCampusOverview = useCallback(async (force = false): Promise<boolean> => {
     const activeUser = userRef.current;
     if (!activeUser) return false;
 
@@ -533,6 +537,13 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
     const now = Date.now();
     if (overviewInFlightRef.current && now - lastOverviewFetchRef.current < OVERVIEW_DEDUPE_MS) {
       return overviewInFlightRef.current;
+    }
+    if (
+      !force &&
+      lastOverviewSuccessRef.current > 0 &&
+      now - lastOverviewSuccessRef.current < OVERVIEW_DEDUPE_MS
+    ) {
+      return isOnDutyRef.current;
     }
 
     overviewAbortRef.current?.abort();
@@ -552,9 +563,25 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
 
         let effectiveDuty = storedDuty;
         if (overviewRes?.data && typeof overviewRes.data === 'object') {
+          lastOverviewSuccessRef.current = Date.now();
           const d = overviewRes.data as Record<string, unknown>;
           const nextBoundary = parseBoundarySnapshot(d);
-          setBoundary(nextBoundary);
+          setBoundary((prev) => {
+            if (
+              prev &&
+              prev.today_date === nextBoundary.today_date &&
+              prev.campus_name === nextBoundary.campus_name &&
+              prev.latitude === nextBoundary.latitude &&
+              prev.longitude === nextBoundary.longitude &&
+              prev.radius_meters === nextBoundary.radius_meters &&
+              prev.loafing_grace_minutes === nextBoundary.loafing_grace_minutes &&
+              prev.duty_start_time === nextBoundary.duty_start_time &&
+              prev.duty_end_time === nextBoundary.duty_end_time
+            ) {
+              return prev;
+            }
+            return nextBoundary;
+          });
           AsyncStorage.setItem(GEOFENCE_CACHE_KEY, JSON.stringify(d)).catch(() => {});
 
           const rows: LiveTeacherOverviewRow[] = Array.isArray(d.teacher_list)
@@ -636,8 +663,10 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
   useEffect(() => {
     if (!userId) {
       isOnDutyRef.current = false;
+      boundaryRef.current = null;
       anchorCoordsRef.current = null;
       lastHeartbeatSentRef.current = 0;
+      lastOverviewSuccessRef.current = 0;
       teacherGpsJumpFilter.reset();
       setIsOnDuty(false);
       setHasTimedOutToday(false);
@@ -688,7 +717,7 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
 
     void refreshCampusOverview().then((onDutyNow) => {
       if (onDutyNow && isMountedRef.current && appStateRef.current === 'active') {
-        void transmitDutyHeartbeat(null, true);
+        void transmitDutyHeartbeat(null, false);
       }
     });
 
@@ -711,7 +740,7 @@ export const TeacherDutyLocationProvider: React.FC<{ children: React.ReactNode }
       'attendsure:attendance-updated',
       (payload?: { teacherCheckIn?: unknown }) => {
         if (payload?.teacherCheckIn) {
-          void refreshCampusOverview();
+          void refreshCampusOverview(true);
         }
       }
     );

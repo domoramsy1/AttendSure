@@ -1,7 +1,7 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Elite BIST Capstone Defense Prep Guide
 
 > **Official System Title:** `AttendSure: Geofencing System for Attendance and Loafing Monitoring`  
-> **Document Version:** 1.0.0  
+> **Document Version:** 1.0.1  
 > **Defense Date:** December 16, 2026  
 > **Last Updated:** December 11, 2026  
 > **System Checked:** `D:\AttendSure` (`backend/`, `web/`, and `mobile/`)  

@@ -30,6 +30,7 @@ export type WebTabId =
   | 'dtr'
   | 'reports'
   | 'impact'
+  | 'calendar'
   | 'schedules'
   | 'users'
   | 'settings';
@@ -99,6 +100,7 @@ const TAB_ACCESS_BY_ROLE: Record<StaffRole, ReadonlyArray<WebTabId>> = {
     'dtr',
     'reports',
     'impact',
+    'calendar',
     'schedules',
     'users',
     'settings',
@@ -118,6 +120,7 @@ const TAB_ACCESS_BY_ROLE: Record<StaffRole, ReadonlyArray<WebTabId>> = {
     'dtr',
     'reports',
     'impact',
+    'calendar',
     'schedules',
     'settings',
   ],
@@ -136,6 +139,7 @@ const TAB_ACCESS_BY_ROLE: Record<StaffRole, ReadonlyArray<WebTabId>> = {
     'dtr',
     'reports',
     'impact',
+    'calendar',
   ],
   TEACHER: [
     'dashboard',
@@ -150,11 +154,13 @@ const TAB_ACCESS_BY_ROLE: Record<StaffRole, ReadonlyArray<WebTabId>> = {
     'gate-passes',
     'dtr',
     'reports',
+    'calendar',
   ],
 };
 
 const NON_TEACHING_TEACHER_TABS: ReadonlyArray<WebTabId> = [
   'dashboard',
+  'calendar',
   'geofence',
   'gate-passes',
   'dtr',

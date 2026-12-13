@@ -21,8 +21,10 @@ export type MobileTabId =
   | 'geofence'
   | 'gate_pass'
   | 'menu'
+  | 'my_classes'
   | 'class_list'
   | 'students'
+  | 'academic_records'
   | 'teachers'
   | 'schedules'
   | 'users'
@@ -186,11 +188,18 @@ export function canDeleteStudents(user?: PermissionUser | null): boolean {
   return isAdminOrPrincipal(user);
 }
 
+/** Bulk CSV Import Students: ADMIN & PRINCIPAL */
+export function canBulkImportStudents(user?: PermissionUser | null): boolean {
+  return isAdminOrPrincipal(user);
+}
+
 /** Mobile Tab Visibility Guard */
 export function canViewTab(user: PermissionUser | null | undefined, tab: MobileTabId): boolean {
   if (
+    tab === 'my_classes' ||
     tab === 'class_list' ||
     tab === 'students' ||
+    tab === 'academic_records' ||
     tab === 'sardo_safety' ||
     tab === 'student_attendance_history'
   ) {

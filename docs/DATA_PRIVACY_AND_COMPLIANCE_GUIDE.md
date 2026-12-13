@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Data Privacy, Governance & School Compliance Guide
 
-**Document Version:** 1.0.0  
+**Document Version:** 1.0.1  
 **Effective Date:** December 11, 2026  
 **Intended Audience:** School Principals, School Data Protection Officers (DPOs), School System Administrators / ICT Coordinators, and Capstone / Institutional Evaluators
 

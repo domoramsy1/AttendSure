@@ -15,6 +15,7 @@ import {
   FileText,
   ClipboardList,
   Users,
+  Calendar,
   CalendarDays,
   Ticket,
   Clock,
@@ -113,6 +114,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         [
           { key: 'dashboard', label: 'Dashboard', section: 'Overview', icon: <LayoutDashboard size={18} /> },
           { key: 'impact', label: 'SARDO & Safety', section: 'Overview', icon: <Globe size={18} /> },
+          { key: 'calendar', label: 'School Calendar', section: 'Overview', icon: <Calendar size={18} /> },
           { key: 'classroom-scanner', label: 'QR Scanner', section: 'Classroom', icon: <QrCode size={18} /> },
           { key: 'my-classes', label: 'My Classes', section: 'Classroom', icon: <BookOpen size={18} /> },
           { key: 'advisory-monitor', label: 'Advisory Matrix', section: 'Classroom', icon: <LayoutGrid size={18} /> },

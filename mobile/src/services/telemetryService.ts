@@ -17,6 +17,7 @@ import {
 import {
   computeLocalZoneStatus,
   generatePingUuid,
+  noteForegroundHeartbeatSent,
   readCachedCampusBoundary,
 } from './backgroundLocation';
 import { getOrCreateDeviceUuid, getHardwareDeviceUuid } from './deviceService';
@@ -333,6 +334,7 @@ export const sendLiveHeartbeat = async (
       timeout: 8000,
     });
     lastSentTimestamp = now;
+    noteForegroundHeartbeatSent(now);
     return {
       ...res.data,
       isQueuedOffline: false,

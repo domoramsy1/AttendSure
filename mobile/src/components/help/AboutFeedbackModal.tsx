@@ -123,7 +123,7 @@ const WHATS_NEW_ITEMS = [
 
 export function getMobileAppVersion(): string {
   const version = Constants.expoConfig?.version;
-  return typeof version === 'string' && version.trim() ? version.trim() : '1.0.0';
+  return typeof version === 'string' && version.trim() ? version.trim() : '1.0.1';
 }
 
 export const MobileAboutFeedbackModal: React.FC<MobileAboutFeedbackModalProps> = ({

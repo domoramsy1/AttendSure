@@ -226,15 +226,27 @@ export const MenuScreen: React.FC<MenuScreenProps> = ({
     ...(allowClassList
       ? [
           {
+            key: 'my_classes' as TabType,
+            title: 'My Assigned Classes',
+            sub: 'Assigned periods, quick attendance marking & QR ID passes',
+            icon: 'albums-outline' as keyof typeof Ionicons.glyphMap,
+          },
+          {
             key: 'students' as TabType,
             title: 'Students Directory & CRUD',
-            sub: 'Add, edit, enroll students and view QR ID passes',
+            sub: 'Add, edit, import CSV, enroll students and view QR ID passes',
             icon: 'school-outline' as keyof typeof Ionicons.glyphMap,
           },
           {
+            key: 'academic_records' as TabType,
+            title: 'Student Academic Records',
+            sub: 'Enrollment class load slip & multi-year SF10 academic history',
+            icon: 'ribbon-outline' as keyof typeof Ionicons.glyphMap,
+          },
+          {
             key: 'class_list' as TabType,
-            title: 'Class List & Cutting Monitor',
-            sub: 'Inspect enrolled students and period attendance',
+            title: 'Advisory Class List & Cutting Monitor',
+            sub: 'Inspect enrolled students and period attendance matrix',
             icon: 'book-outline' as keyof typeof Ionicons.glyphMap,
           },
           {

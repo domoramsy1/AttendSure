@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — School Rollout & Presentation Pack
 
-**Document Version:** 1.0.0  
+**Document Version:** 1.0.1  
 **Last Updated:** December 11, 2026
 
 A practical, plain-English presentation blueprint and live demonstration guide built around the real features running in `AttendSure`.

@@ -71,6 +71,7 @@ export interface AuthenticatedUser {
   onboarding_version?: number;
   current_onboarding_version?: number;
   needs_onboarding?: boolean;
+  is_profile_completed?: boolean;
   can_handle_classes: boolean;
   can_teach: boolean;
   is_superuser: boolean;
@@ -145,6 +146,10 @@ const normalizeUserPayload = (raw: Record<string, any>): AuthenticatedUser => {
     onboarding_version: onboardingVersion,
     current_onboarding_version: currentOnboardingVersion,
     needs_onboarding: needsOnboarding,
+    is_profile_completed:
+      raw.is_profile_completed !== undefined && raw.is_profile_completed !== null
+        ? Boolean(raw.is_profile_completed)
+        : undefined,
     can_handle_classes: canHandle,
     can_teach: canHandle,
     is_superuser: Boolean(raw.is_superuser),

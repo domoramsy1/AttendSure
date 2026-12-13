@@ -50,7 +50,12 @@ import {
   QR_COLORS,
   type ThemePalette,
 } from '../constants/theme';
-import { canDeleteStudents, canManageStudents } from '../utils/permissions';
+import {
+  canBulkImportStudents,
+  canDeleteStudents,
+  canManageStudents,
+} from '../utils/permissions';
+import { StudentCsvImportModal } from '../components/students/StudentCsvImportModal';
 import { confirmAction, resolveMediaUrl, showNotice } from '../utils/helpers';
 import { useMobileFieldCheck } from '../hooks/useMobileFieldCheck';
 import { getServerBaseUrl } from '../services/configService';
@@ -132,6 +137,7 @@ export const StudentsScreen: React.FC = () => {
   const [detailStudent, setDetailStudent] = useState<StudentRow | null>(null);
   const [exportingPassFmt, setExportingPassFmt] = useState<string | null>(null);
   const [bulkIdModalOpen, setBulkIdModalOpen] = useState(false);
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
 
   const mapStudentToIdPayload = useCallback((stu: StudentRow): MobileStudentIdPayload => {
     const fullName = stu.full_name || `${stu.first_name} ${stu.last_name}`.trim();
@@ -255,6 +261,7 @@ export const StudentsScreen: React.FC = () => {
 
   const allowCreate = canManageStudents(user, advisedSectionIds);
   const allowDelete = canDeleteStudents(user);
+  const allowBulkImport = canBulkImportStudents(user);
 
   const loadData = useCallback(
     async (silent = false) => {
@@ -716,7 +723,17 @@ export const StudentsScreen: React.FC = () => {
             activeOpacity={0.85}
           >
             <Ionicons name="card-outline" size={16} color={palette.primary} />
-            <Text style={styles.bulkIdBtnText}>Bulk IDs</Text>
+            <Text style={styles.bulkIdBtnText}>IDs</Text>
+          </TouchableOpacity>
+        )}
+        {allowBulkImport && (
+          <TouchableOpacity
+            style={styles.bulkIdBtn}
+            onPress={() => setCsvModalOpen(true)}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="cloud-upload-outline" size={16} color={palette.primary} />
+            <Text style={styles.bulkIdBtnText}>CSV</Text>
           </TouchableOpacity>
         )}
         {allowCreate && (
@@ -1341,6 +1358,16 @@ export const StudentsScreen: React.FC = () => {
           })
           .map(mapStudentToIdPayload)}
       />
+
+      {allowBulkImport && (
+        <StudentCsvImportModal
+          visible={csvModalOpen}
+          onClose={() => setCsvModalOpen(false)}
+          sections={sections}
+          defaultSectionId={selectedSectionFilter}
+          onImported={() => void loadData(true)}
+        />
+      )}
     </View>
   );
 };

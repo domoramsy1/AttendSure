@@ -74,6 +74,7 @@ import { WifiOff } from 'lucide-react';
 
 const loadDashboard = () => import('./components/dashboard/DashboardView');
 const loadImpact = () => import('./components/dashboard/EnterpriseSDGWidget');
+const loadCalendar = () => import('./components/tabs/CalendarTab');
 const loadScanner = () => import('./components/scanner/ClassroomScanner');
 const loadMyClasses = () => import('./components/tabs/MyAssignedClassesTab');
 const loadAdvisory = () => import('./components/advisory/AdvisorySubjectMonitor');
@@ -94,6 +95,7 @@ const loadSf4 = () => import('./components/tabs/SF4ReportTab');
 
 const DashboardView = lazy(loadDashboard);
 const EnterpriseSDGWidget = lazy(loadImpact);
+const CalendarTab = lazy(loadCalendar);
 const ClassroomScanner = lazy(loadScanner);
 const MyAssignedClassesTab = lazy(loadMyClasses);
 const AdvisorySubjectMonitor = lazy(loadAdvisory);
@@ -138,6 +140,10 @@ const prefetchTabResources = (tab: NavItemKey): void => {
         void loadImpact();
         prefetchApiGet(API_ROUTES.reports.sdgImpact);
         prefetchApiGet(API_ROUTES.reports.dropoutRisk);
+        break;
+      case 'calendar':
+        void loadCalendar();
+        prefetchApiGet(API_ROUTES.school.holidays);
         break;
       case 'classroom-scanner':
         void loadScanner();
@@ -960,6 +966,8 @@ const AppContent: React.FC = () => {
         return `${prefix}Dashboard`;
       case 'impact':
         return 'SARDO Early-Warning & Campus Safety';
+      case 'calendar':
+        return 'School Calendar & Schedule Overrides';
       case 'classroom-scanner':
         return 'QR Scanner';
       case 'my-classes':
@@ -1027,6 +1035,8 @@ const AppContent: React.FC = () => {
             <EnterpriseSDGWidget />
           </div>
         );
+      case 'calendar':
+        return <CalendarTab />;
       case 'classroom-scanner':
         return (
           <div style={{ padding: 'clamp(12px, 2vw, 20px)' }}>

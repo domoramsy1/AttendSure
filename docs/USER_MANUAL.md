@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Complete Step-by-Step User Manual
 
-**Document Version:** 1.0.0  
+**Document Version:** 1.0.1  
 **Effective Date:** December 12, 2026  
 **Works On:** Web Browser (Windows, macOS, Linux, Android, iOS), Desktop App (Windows `.exe`, macOS `.dmg`, Linux `.AppImage`/`.deb`), and Mobile App (Android & iOS)  
 **Clock Standard:** Philippine Standard Time (`Asia/Manila`, 12-hour AM/PM)

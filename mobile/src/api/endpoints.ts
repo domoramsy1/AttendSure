@@ -41,6 +41,7 @@ export const ENDPOINTS = {
 
   // Students CRUD
   STUDENTS: 'v1/students/',
+  STUDENTS_BULK_IMPORT: 'v1/students/bulk-import/',
   STUDENT_METRICS: 'v1/students/metrics/',
   STUDENT_DROPDOWN: 'v1/students/dropdown/',
 

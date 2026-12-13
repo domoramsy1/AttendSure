@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Privacy Policy
 
-**Document Version:** 1.0.0  
+**Document Version:** 1.0.1  
 **Effective Date:** December 12, 2026  
 **Legal Compliance Framework:** Republic Act No. 10173 (Philippine Data Privacy Act of 2012), its Implementing Rules and Regulations (IRR), National Privacy Commission (NPC) Circulars, DepEd School Form Guidelines, and Civil Service Commission (CSC) Rules  
 **Applies To:** AttendSure Web Portal, Desktop App (Electron — Windows, macOS & Linux), Mobile App (Android & iOS), and Backend Services

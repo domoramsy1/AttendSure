@@ -437,12 +437,13 @@ LOGGING = {
             if _USE_STDOUT_LOGS
             else {
                 "level": "INFO",
-                "class": "logging.handlers.RotatingFileHandler",
+                "class": "common.logging_handlers.SafeRotatingFileHandler",
                 "filename": LOGS_DIR / "attendsure_system.log",
                 "maxBytes": 10 * 1024 * 1024,
                 "backupCount": 5,
                 "formatter": "standard",
                 "encoding": "utf-8",
+                "delay": True,
             }
         ),
         "security_file": (
@@ -454,12 +455,13 @@ LOGGING = {
             if _USE_STDOUT_LOGS
             else {
                 "level": "WARNING",
-                "class": "logging.handlers.RotatingFileHandler",
+                "class": "common.logging_handlers.SafeRotatingFileHandler",
                 "filename": LOGS_DIR / "security_audit.log",
                 "maxBytes": 10 * 1024 * 1024,
                 "backupCount": 10,
                 "formatter": "standard",
                 "encoding": "utf-8",
+                "delay": True,
             }
         ),
     },

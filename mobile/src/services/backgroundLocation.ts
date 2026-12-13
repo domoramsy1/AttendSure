@@ -43,11 +43,15 @@ const MIN_BACKGROUND_PING_GAP_MS = 145000; // 5s jitter tolerance below 2.5-minu
 const BG_RATE_LIMIT_BACKOFF_MS = 60000;
 const BG_TRACKING_CONFIG_KEY = 'attendsure_bg_tracking_config_ver';
 const BG_TRACKING_CONFIG_VERSION = '150s_v1';
+const NATIVE_GEOFENCE_REGION_SIG_KEY = 'attendsure_native_geofence_region_sig';
+const GEOFENCE_SAME_EVENT_COOLDOWN_MS = 30_000;
 
 let bgLocationInFlight = false;
 let lastBgPingAttemptMs = 0;
 let bgRateLimitedUntilMs = 0;
 let uiForegroundMounted = false;
+let lastGeofenceEventType: Location.GeofencingEventType | null = null;
+let lastGeofenceEventMs = 0;
 
 const bgGpsJumpFilter = new TeacherGpsJumpFilter({
   maxReadingAgeMs: 600_000, // Match server's 10-minute background GPS freshness window
@@ -92,6 +96,12 @@ export interface PhoneTelemetryPayload {
 
 export function setUiForegroundMounted(mounted: boolean): void {
   uiForegroundMounted = mounted;
+}
+
+export function noteForegroundHeartbeatSent(sentAtMs: number = Date.now()): void {
+  if (Number.isFinite(sentAtMs) && sentAtMs > lastBgPingAttemptMs) {
+    lastBgPingAttemptMs = sentAtMs;
+  }
 }
 
 export function generatePingUuid(): string {
@@ -496,6 +506,16 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(TEACHER_DUTY_GEOFENCE_TA
         return;
       }
 
+      const nowMs = Date.now();
+      if (
+        lastGeofenceEventType === payload.eventType &&
+        nowMs - lastGeofenceEventMs < GEOFENCE_SAME_EVENT_COOLDOWN_MS
+      ) {
+        return;
+      }
+      lastGeofenceEventType = payload.eventType;
+      lastGeofenceEventMs = nowMs;
+
       const isOnDuty = await isTeacherOnDutyStored();
       if (!isOnDuty) {
         await stopTeacherBackgroundTracking();
@@ -554,14 +574,20 @@ export async function syncNativeCampusGeofenceRegion(
       notifyOnExit: true,
     };
 
-    const alreadyActive = await Location.hasStartedGeofencingAsync(
-      TEACHER_DUTY_GEOFENCE_TASK
-    ).catch(() => false);
+    const nextRegionSig = `${region.latitude.toFixed(6)},${region.longitude.toFixed(6)},${region.radius}`;
+    const [alreadyActive, storedRegionSig] = await Promise.all([
+      Location.hasStartedGeofencingAsync(TEACHER_DUTY_GEOFENCE_TASK).catch(() => false),
+      AsyncStorage.getItem(NATIVE_GEOFENCE_REGION_SIG_KEY).catch(() => null),
+    ]);
+    if (alreadyActive && storedRegionSig === nextRegionSig) {
+      return true;
+    }
     if (alreadyActive) {
       await Location.stopGeofencingAsync(TEACHER_DUTY_GEOFENCE_TASK).catch(() => {});
     }
 
     await Location.startGeofencingAsync(TEACHER_DUTY_GEOFENCE_TASK, [region]);
+    await AsyncStorage.setItem(NATIVE_GEOFENCE_REGION_SIG_KEY, nextRegionSig).catch(() => {});
     return true;
   } catch {
     return false;
@@ -663,6 +689,9 @@ export async function stopTeacherBackgroundTracking(): Promise<void> {
   bgGpsJumpFilter.reset();
   lastBgPingAttemptMs = 0;
   bgRateLimitedUntilMs = 0;
+  lastGeofenceEventType = null;
+  lastGeofenceEventMs = 0;
+  await AsyncStorage.multiRemove([NATIVE_GEOFENCE_REGION_SIG_KEY]).catch(() => {});
   await AsyncStorage.setItem(TEACHER_ON_DUTY_KEY, 'false').catch(() => {});
   if (Platform.OS === 'web') return;
 

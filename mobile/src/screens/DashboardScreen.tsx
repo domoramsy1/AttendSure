@@ -602,7 +602,7 @@ export const DashboardScreen: React.FC<DashboardProps> = ({
       loadStaticSchoolData(),
       flushOfflineRecords(),
       refreshUser(),
-      refreshCampusOverview(),
+      refreshCampusOverview(true),
     ]);
     if (isMounted.current) setRefreshing(false);
   }, [

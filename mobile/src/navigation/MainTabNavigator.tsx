@@ -69,7 +69,9 @@ import CalendarScreen from '../screens/CalendarScreen';
 import ReportsScreen from '../screens/ReportsScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 import AdvisoryMatrixScreen from '../screens/AdvisoryMatrixScreen';
+import MyAssignedClassesScreen from '../screens/MyAssignedClassesScreen';
 import StudentsScreen from '../screens/StudentsScreen';
+import StudentAcademicRecordScreen from '../screens/StudentAcademicRecordScreen';
 import TeachersScreen from '../screens/TeachersScreen';
 import SchedulesScreen from '../screens/SchedulesScreen';
 import UsersScreen from '../screens/UsersScreen';
@@ -78,6 +80,7 @@ import UserManualScreen from '../screens/UserManualScreen';
 import MyAttendanceHistoryScreen from '../screens/MyAttendanceHistoryScreen';
 import StudentAttendanceHistoryScreen from '../screens/StudentAttendanceHistoryScreen';
 import DTRReportView, { DTRReportData } from '../components/reports/DTRReportView';
+import CompleteProfileModal from '../components/common/CompleteProfileModal';
 import OnboardingGuideModal from '../components/help/OnboardingGuideModal';
 import { resolveUserProfileKey } from '../components/help/manualContent';
 
@@ -87,8 +90,10 @@ export type TabType =
   | 'geofence'
   | 'gate_pass'
   | 'menu'
+  | 'my_classes'
   | 'class_list'
   | 'students'
+  | 'academic_records'
   | 'teachers'
   | 'schedules'
   | 'users'
@@ -107,8 +112,10 @@ export const MainTabNavigator: React.FC = () => {
   const { palette, fonts } = useThemeMode();
   const styles = useMemo(() => createStyles(palette, fonts), [palette, fonts]);
   const [activeTab, setActiveTab] = useState<TabType>('home');
+  const [isCompleteProfileOpen, setIsCompleteProfileOpen] = useState<boolean>(false);
   const [isTourOpen, setIsTourOpen] = useState<boolean>(false);
   const autoTourPromptedRef = useRef<string | null>(null);
+  const pendingTourAfterProfileRef = useRef<boolean>(false);
 
   const userProfileKey = useMemo(
     () =>
@@ -122,10 +129,26 @@ export const MainTabNavigator: React.FC = () => {
   useEffect(() => {
     if (!user) {
       autoTourPromptedRef.current = null;
+      pendingTourAfterProfileRef.current = false;
+      setIsCompleteProfileOpen(false);
       setIsTourOpen(false);
       return;
     }
     const tourKey = `${user.id}:${user.current_onboarding_version ?? 1}`;
+    if (user.is_profile_completed === false) {
+      void isDeviceConnected()
+        .then((connected) => {
+          if (connected && isMounted.current) {
+            setIsCompleteProfileOpen(true);
+            if (user.needs_onboarding === true && autoTourPromptedRef.current !== tourKey) {
+              pendingTourAfterProfileRef.current = true;
+            }
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+    setIsCompleteProfileOpen(false);
     if (user.needs_onboarding === true && autoTourPromptedRef.current !== tourKey) {
       autoTourPromptedRef.current = tourKey;
       setIsTourOpen(true);
@@ -842,8 +865,10 @@ export const MainTabNavigator: React.FC = () => {
 
   const accountSubTabs: TabType[] = [
     'menu',
+    'my_classes',
     'class_list',
     'students',
+    'academic_records',
     'teachers',
     'schedules',
     'users',
@@ -892,6 +917,12 @@ export const MainTabNavigator: React.FC = () => {
           />
         )}
 
+        {activeTab === 'my_classes' && canViewTab(user, 'my_classes') && (
+          <View style={styles.subScreenFill}>
+            {renderSubHeader('My Assigned Classes', 'Assigned periods, live status & QR passes', 'menu')}
+            <MyAssignedClassesScreen onOpenScanner={() => navigateToTab('scanner')} />
+          </View>
+        )}
         {activeTab === 'class_list' && canViewTab(user, 'class_list') && (
           <View style={styles.subScreenFill}>
             {renderSubHeader('Class List & Matrix', 'Adviser & subject attendance tracking', 'menu')}
@@ -902,6 +933,12 @@ export const MainTabNavigator: React.FC = () => {
           <View style={styles.subScreenFill}>
             {renderSubHeader('Students Directory', 'Add, edit, enroll and view QR ID passes', 'menu')}
             <StudentsScreen />
+          </View>
+        )}
+        {activeTab === 'academic_records' && canViewTab(user, 'academic_records') && (
+          <View style={styles.subScreenFill}>
+            {renderSubHeader('Student Academic Records', 'Class load slip & multi-year SF10 history', 'menu')}
+            <StudentAcademicRecordScreen />
           </View>
         )}
         {activeTab === 'teachers' && canViewTab(user, 'teachers') && (
@@ -1180,6 +1217,17 @@ export const MainTabNavigator: React.FC = () => {
         }}
         onMarkAllSeen={() => {
           markNotificationCategorySeen('all');
+        }}
+      />
+      <CompleteProfileModal
+        visible={isCompleteProfileOpen}
+        onCompleted={() => {
+          setIsCompleteProfileOpen(false);
+          if (pendingTourAfterProfileRef.current && user) {
+            pendingTourAfterProfileRef.current = false;
+            autoTourPromptedRef.current = `${user.id}:${user.current_onboarding_version ?? 1}`;
+            setIsTourOpen(true);
+          }
         }}
       />
       <OnboardingGuideModal

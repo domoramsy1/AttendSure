@@ -21,6 +21,7 @@ import {
   Globe,
   Users,
   GraduationCap,
+  Calendar,
   CalendarDays,
   FileSpreadsheet,
   Settings,
@@ -44,6 +45,7 @@ import {
 export type NavItemKey =
   | 'dashboard'
   | 'impact'
+  | 'calendar'
   | 'classroom-scanner'
   | 'my-classes'
   | 'advisory-monitor'
@@ -160,6 +162,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         items: [
           { key: 'dashboard', label: t('nav_dashboard', 'Dashboard'), icon: <LayoutDashboard size={17} /> },
           { key: 'impact', label: t('nav_impact', 'SARDO & Safety'), icon: <Globe size={17} /> },
+          { key: 'calendar', label: t('nav_calendar', 'School Calendar'), icon: <Calendar size={17} /> },
         ],
       },
       {

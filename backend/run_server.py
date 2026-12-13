@@ -3,7 +3,7 @@
 
 import atexit
 import logging
-from logging.handlers import RotatingFileHandler
+from common.logging_handlers import SafeRotatingFileHandler
 import os
 from pathlib import Path
 import socket
@@ -37,11 +37,12 @@ def _configure_logger() -> logging.Logger:
         style="{",
     )
 
-    file_handler = RotatingFileHandler(
+    file_handler = SafeRotatingFileHandler(
         LOG_FILE,
         maxBytes=5 * 1024 * 1024,
         backupCount=3,
         encoding="utf-8",
+        delay=True,
     )
     file_handler.setFormatter(formatter)
     logger.addHandler(file_handler)

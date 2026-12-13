@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Acceptable Use Policy (AUP)
 
-**Document Version:** 1.0.0  
+**Document Version:** 1.0.1  
 **Effective Date:** December 11, 2026  
 **Applies To:** All School System Administrators, School Principals, Department Heads, Classroom Teachers / Homeroom Advisers, and Non-Teaching School Staff using AttendSure
 

@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Architecture, 3NF Data Model & Security Guide
 
-**Document Version:** 1.0.0  
+**Document Version:** 1.0.1  
 **Last Updated:** December 12, 2026  
 **Verified Stack:** Django 6.1.1 + DRF 3.18.1 · React 19.3 + Vite 8.3 + Electron 45.5 (Windows / macOS / Linux) · Expo SDK 58 + React Native 0.88.1 (Android / iOS / Mobile Web) · TypeScript 6.0 · PostgreSQL 16 · Redis 7 · Celery
 

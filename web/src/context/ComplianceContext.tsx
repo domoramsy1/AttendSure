@@ -13,6 +13,7 @@ export type ComplianceMode = 'DEPED_PH';
 const ENGLISH_LABELS: Record<string, string> = {
   nav_dashboard: 'Dashboard',
   nav_impact: 'SARDO & Safety',
+  nav_calendar: 'School Calendar',
   nav_scanner: 'QR Scanner',
   nav_my_classes: 'My Classes',
   nav_advisory: 'Advisory',

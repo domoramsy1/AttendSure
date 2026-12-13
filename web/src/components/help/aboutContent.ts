@@ -14,7 +14,7 @@ export function getWebAppVersion(): string {
   if (typeof __ATTENDSURE_APP_VERSION__ === 'string' && __ATTENDSURE_APP_VERSION__.trim()) {
     return __ATTENDSURE_APP_VERSION__.trim();
   }
-  return '1.0.0';
+  return '1.0.1';
 }
 
 export function getWebPlatformCode(): 'DESKTOP' | 'WEB' {
