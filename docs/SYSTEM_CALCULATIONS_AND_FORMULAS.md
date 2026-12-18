@@ -1,6 +1,6 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Complete System Calculations & Formulas Guide
 
-**Document Version:** 1.0.2  
+**Document Version:** 1.0.3  
 **Effective Date:** December 11, 2026  
 **Purpose:** Plain-English explanation, exact mathematical formulas, step-by-step worked examples, and exact source-code references for every total, percentage, distance, timer, and score calculated across AttendSure.
 

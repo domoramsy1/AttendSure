@@ -1,10 +1,13 @@
 # AttendSure: Geofencing System for Attendance and Loafing Monitoring — Teammate Local Replica & Remote HTTPS Setup Guide
 
-**Document Version:** 1.0.2  
+**Document Version:** 1.0.3  
 **Last Updated:** December 12, 2026  
 **Target Remote Endpoint:** `https://attendsure.app` (Cloudflare Tunnel `cloudflared` + Native Nginx + Django + React + Expo Mobile)  
 **Primary Host OS:** Windows 10/11 (with full macOS & Linux teammate notes)  
-**Deployment Mode:** 100% Native Non-Docker (`Nginx` + `Django` + `PostgreSQL 16` + `React 19` + `Expo SDK 58`)
+**Deployment Mode:** 100% Native Non-Docker (`Nginx` + `Django` + `PostgreSQL 16` + `React 19` + `Expo SDK 58`)  
+
+> **Moving the Live Server to a Teammate's PC for 24/7 Home Wi-Fi Hosting?**  
+> Follow the dedicated automated handover guide in **`SERVER_HANDOVER_24x7_GUIDE.md`**, which includes one-command host export (`scripts\export_server_bundle.ps1`), one-command 24/7 restore & boot-time service installation (`scripts\setup_24x7_server.ps1`), daily automated backups (`scripts\backup_database.ps1`), and the full click-by-click Cloudflare Web Dashboard setup.
 
 ---
 

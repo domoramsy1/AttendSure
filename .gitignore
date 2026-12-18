@@ -43,6 +43,9 @@ backend/db.sqlite3
 *.sql
 *.dump
 *.tar.gz
+AttendSure_Server_Handover/
+AttendSure_Backups/
+cloudflare_tunnel_token.txt
 
 # ==============================================================================
 # 3. CODEBASE EXPORTS & AUDIT DUMPS (PREVENTS LARGE REPO BLOAT)

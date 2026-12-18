@@ -1,0 +1,100 @@
+(async function extractAll25() {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const collected = [];
+  const seen = new Set();
+
+  function getAllRoots(root = document, list = []) {
+    list.push(root);
+    root.querySelectorAll('*').forEach(el => {
+      if (el.shadowRoot) getAllRoots(el.shadowRoot, list);
+      if (el.tagName === 'IFRAME') {
+        try { if (el.contentDocument) getAllRoots(el.contentDocument, list); } catch (e) {}
+      }
+    });
+    return list;
+  }
+
+  function getDeepText(node) {
+    let out = [];
+    const walk = n => {
+      if (!n) return;
+      if (n.nodeType === 3) {
+        const t = n.textContent.replace(/\s+/g, ' ').trim();
+        if (t) out.push(t);
+      } else if (n.nodeType === 1) {
+        if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG'].includes(n.tagName)) return;
+        if (n.tagName === 'IMG') out.push('[IMAGE PRESENT]');
+        if (n.shadowRoot) walk(n.shadowRoot);
+        n.childNodes.forEach(walk);
+        if (['DIV', 'P', 'LI', 'LABEL', 'H1', 'H2', 'H3', 'H4', 'BR', 'BUTTON', 'TR'].includes(n.tagName)) out.push('\n');
+      } else if (n.nodeType === 11) {
+        n.childNodes.forEach(walk);
+      }
+    };
+    walk(node);
+    return out.join(' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function clickSkipQuestion() {
+    for (const r of getAllRoots(document)) {
+      const els = Array.from(r.querySelectorAll('*'));
+      const target = els.reverse().find(el => {
+        const t = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        return t === 'skip question';
+      });
+      if (target) {
+        const clickable = target.closest('button, a, [role="button"]') || target;
+        clickable.click();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  for (let i = 1; i <= 25; i++) {
+    const txt = getDeepText(document.body);
+    if (txt && !seen.has(txt)) {
+      seen.add(txt);
+      collected.push(`==================== QUESTION ${collected.length + 1} ====================\n${txt}`);
+      console.log(`Captured Question ${collected.length}/25`);
+    }
+    if (!clickSkipQuestion()) {
+      console.log('Could not find Skip Question anymore. Stopping.');
+      break;
+    }
+    await sleep(900);
+  }
+
+  const finalOutput = collected.join('\n\n');
+  const old = document.getElementById('nq_box');
+  if (old) old.remove();
+
+  const box = document.createElement('div');
+  box.id = 'nq_box';
+  box.style.cssText = 'position:fixed;top:15px;right:15px;z-index:999999;background:#0b132b;color:#fff;padding:16px;border:2px solid #00e5ff;border-radius:10px;width:340px;font-family:sans-serif;';
+  box.innerHTML = `
+    <div style="font-weight:bold;margin-bottom:8px;color:#00e5ff;">Captured ${collected.length} Questions!</div>
+    <textarea id="nq_ta" style="width:100%;height:110px;background:#ffffff !important;color:#000000 !important;font-size:11px;margin-bottom:10px;"></textarea>
+    <button id="nq_copy" style="width:100%;padding:10px;background:#00f5d4;color:#000;font-weight:bold;border:none;border-radius:6px;cursor:pointer;">1-CLICK COPY ALL</button>
+    <button id="nq_close" style="width:100%;margin-top:6px;padding:6px;background:#334155;color:#fff;border:none;border-radius:6px;cursor:pointer;">Close</button>
+  `;
+  document.body.appendChild(box);
+
+  const ta = document.getElementById('nq_ta');
+  ta.value = finalOutput;
+
+  // Auto-copy to clipboard immediately when done
+  if (typeof copy === 'function') {
+    copy(ta.value);
+    console.log('Auto-copied chars:', ta.value.length);
+  } else {
+    navigator.clipboard.writeText(ta.value).catch(() => {});
+  }
+
+  document.getElementById('nq_copy').onclick = () => {
+    ta.select();
+    navigator.clipboard.writeText(ta.value).catch(() => document.execCommand('copy'));
+    document.getElementById('nq_copy').innerText = 'COPIED! Paste in Gemini';
+  };
+  document.getElementById('nq_close').onclick = () => box.remove();
+})();

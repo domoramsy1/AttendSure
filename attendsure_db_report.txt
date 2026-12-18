@@ -1,0 +1,465 @@
+========================================================================
+ATTENDSURE REAL DATABASE REPORT (PRIVACY-CLEANED FOR MANUSCRIPT AUDIT)
+Generated: 2026-12-13 06:30:12 PM PHT
+Database Engine: postgresql
+========================================================================
+
+1. DATABASE SCHEMA & TABLE COUNTS
+   - Total PostgreSQL Public Tables: 42
+   - Domain Tables (Non-Framework):  33
+   - Custom Django Models:           30
+   - Row Counts per Table:
+       * address_locations: 18
+       * audit_logs: 1956
+       * auth_group: 0
+       * auth_group_permissions: 0
+       * auth_permission: 152
+       * auth_user: 39
+       * auth_user_groups: 0
+       * auth_user_user_permissions: 0
+       * buildings: 3
+       * campus_boundaries: 3
+       * class_attendance: 1982
+       * class_periods: 37
+       * daily_attendance: 1885
+       * departments: 11
+       * django_admin_log: 0
+       * django_content_type: 38
+       * django_migrations: 82
+       * django_session: 0
+       * enrollments: 290
+       * exit_passes: 13
+       * grade_levels: 6
+       * loafing_incidents: 140
+       * manual_time_log_requests: 3
+       * monthly_time_records: 21
+       * position_titles: 9
+       * rooms: 23
+       * school_divisions: 1
+       * school_holidays: 0
+       * school_settings: 1
+       * school_years: 1
+       * sections: 13
+       * student_subject_records: 0
+       * students: 290
+       * subjects: 45
+       * system_feedback: 1
+       * teacher_daily_attendance: 233
+       * teacher_location_pings: 3076
+       * teacher_profiles: 39
+       * token_blacklist_blacklistedtoken: 406
+       * token_blacklist_outstandingtoken: 461
+       * user_notification_read_states: 28
+       * user_profiles: 39
+
+2. SCHOOL SETTINGS & CAMPUS BOUNDARIES
+{
+  "school_settings": [
+    {
+      "school_id": "315410",
+      "school_name": "Macasandig National High School",
+      "weekend_rest_enabled": "False",
+      "campus_boundary_id": "2"
+    }
+  ],
+  "campus_boundaries": [
+    {
+      "id": "1",
+      "campus_name": "Main Campus",
+      "center_latitude": "8.486266",
+      "center_longitude": "124.656780",
+      "radius_meters": "100",
+      "loafing_grace_minutes": "10",
+      "duty_start_time": "07:30:00",
+      "duty_end_time": "17:00:00",
+      "enforce_geofence_checkin": "True",
+      "is_active": "False"
+    },
+    {
+      "id": "2",
+      "campus_name": "Macasandig National High School",
+      "center_latitude": "8.395229",
+      "center_longitude": "124.597283",
+      "radius_meters": "20",
+      "loafing_grace_minutes": "10",
+      "duty_start_time": "07:30:00",
+      "duty_end_time": "17:00:00",
+      "enforce_geofence_checkin": "True",
+      "is_active": "True"
+    },
+    {
+      "id": "3",
+      "campus_name": "Macasandig National High School — Testing Boundary",
+      "center_latitude": "8.519676",
+      "center_longitude": "124.575246",
+      "radius_meters": "20",
+      "loafing_grace_minutes": "10",
+      "duty_start_time": "07:30:00",
+      "duty_end_time": "17:00:00",
+      "enforce_geofence_checkin": "True",
+      "is_active": "False"
+    }
+  ]
+}
+
+3. ACCOUNTS & FIVE-ROLE DISTRIBUTION
+{
+  "total_auth_users": 39,
+  "roles_breakdown": {
+    "TEACHER": 22,
+    "DEPT_HEAD": 7,
+    "PRINCIPAL": 5,
+    "ADMIN": 5
+  },
+  "teacher_profiles_total": 39,
+  "can_handle_classes_breakdown": {
+    "true": 27,
+    "false": 12
+  },
+  "phones_bound_1_to_1": 5,
+  "pilot_or_test_teacher_accounts": 18
+}
+
+4. STUDENTS, ENROLLMENTS & CLASS LISTS
+{
+  "total_students": 290,
+  "total_sections": 13,
+  "total_class_periods": 37,
+  "total_enrollments": 290,
+  "enrollment_status_breakdown": {
+    "ENROLLED": 280,
+    "TRANSFERRED_IN": 10
+  },
+  "students_with_signed_qr": 290
+}
+
+5. REAL CAMPUS GPS & GEOFENCE LOGS (CANDIDATE DATA FOR TABLE 2)
+   - Total GPS Pings: 3076
+   - Zone Statuses:   {'INSIDE': 2816, 'LOAFING_ALERT': 188, 'OFF_DUTY': 60, 'AUTHORIZED_OUTSIDE': 12}
+   - Ping Sources:    {'FOREGROUND': 1212, 'OFFLINE_QUEUE': 1029, 'BACKGROUND_TASK': 835}
+   - Network Types:   {'CELLULAR': 1208, 'WIFI': 862, 'NONE': 633, 'UNKNOWN': 373}
+   - Accuracy Stats:  {'count_with_accuracy': 3076, 'min_m': 3.0, 'max_m': 216.3, 'mean_m': 23.41, 'within_250m_limit': 3076, 'above_250m_weak_fixes': 0}
+   - UUID Dup Check:  {'total_with_uuid': 1380, 'unique_uuids': 1380, 'duplicate_uuids': 0}
+   - Latest 40 GPS Pings (Redacted):
+        1. 2026-12-13 06:24:28 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10944.11m (Radius=20m) | Acc=+/-87.6m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=83%
+        2. 2026-12-13 06:19:49 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10954.78m (Radius=20m) | Acc=+/-142.5m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=83%
+        3. 2026-12-13 06:12:46 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10946.91m (Radius=20m) | Acc=+/-122.4m | Status=LOAFING_ALERT | Src=OFFLINE_QUEUE | Net=CELLULAR | Batt=85%
+        4. 2026-12-13 06:03:27 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10959.4m (Radius=20m) | Acc=+/-122.4m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=87%
+        5. 2026-12-13 05:58:48 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10952.91m (Radius=20m) | Acc=+/-142.5m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=88%
+        6. 2026-12-13 05:54:08 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10947.63m (Radius=20m) | Acc=+/-87.6m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=89%
+        7. 2026-12-13 05:49:28 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10947.56m (Radius=20m) | Acc=+/-116.1m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=90%
+        8. 2026-12-13 05:45:56 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=BACKGROUND_TASK | Net=WIFI | Batt=2%
+        9. 2026-12-13 05:45:56 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=FOREGROUND | Net=WIFI | Batt=2%
+       10. 2026-12-13 05:44:55 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10946.91m (Radius=20m) | Acc=+/-122.4m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=91%
+       11. 2026-12-13 05:43:31 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=BACKGROUND_TASK | Net=WIFI | Batt=2%
+       12. 2026-12-13 05:43:31 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=FOREGROUND | Net=WIFI | Batt=2%
+       13. 2026-12-13 05:41:06 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=FOREGROUND | Net=WIFI | Batt=2%
+       14. 2026-12-13 05:41:06 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=BACKGROUND_TASK | Net=WIFI | Batt=2%
+       15. 2026-12-13 05:40:14 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10957.52m (Radius=20m) | Acc=+/-116.1m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=91%
+       16. 2026-12-13 05:38:30 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=BACKGROUND_TASK | Net=WIFI | Batt=2%
+       17. 2026-12-13 05:38:30 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=FOREGROUND | Net=WIFI | Batt=2%
+       18. 2026-12-13 05:36:15 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10956.53m (Radius=20m) | Acc=+/-68.4m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       19. 2026-12-13 05:36:10 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10958.27m (Radius=20m) | Acc=+/-192.9m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       20. 2026-12-13 05:36:10 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10958.27m (Radius=20m) | Acc=+/-192.9m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       21. 2026-12-13 05:36:09 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10958.27m (Radius=20m) | Acc=+/-192.9m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       22. 2026-12-13 05:36:09 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10958.27m (Radius=20m) | Acc=+/-192.9m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       23. 2026-12-13 05:36:05 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=FOREGROUND | Net=WIFI | Batt=2%
+       24. 2026-12-13 05:36:02 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10958.27m (Radius=20m) | Acc=+/-150.3m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       25. 2026-12-13 05:35:58 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10958.27m (Radius=20m) | Acc=+/-116.1m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       26. 2026-12-13 05:35:56 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10958.27m (Radius=20m) | Acc=+/-116.1m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       27. 2026-12-13 05:35:56 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10958.27m (Radius=20m) | Acc=+/-116.1m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       28. 2026-12-13 05:35:56 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10958.27m (Radius=20m) | Acc=+/-116.1m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       29. 2026-12-13 05:35:55 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10958.27m (Radius=20m) | Acc=+/-116.1m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       30. 2026-12-13 05:35:53 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10952.57m (Radius=20m) | Acc=+/-87.6m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       31. 2026-12-13 05:34:10 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-56.9m | Status=INSIDE | Src=OFFLINE_QUEUE | Net=NONE | Batt=2%
+       32. 2026-12-13 05:33:40 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.51m (Radius=20m) | Acc=+/-14.9m | Status=INSIDE | Src=OFFLINE_QUEUE | Net=NONE | Batt=2%
+       33. 2026-12-13 05:32:52 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.35m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=FOREGROUND | Net=WIFI | Batt=2%
+       34. 2026-12-13 05:32:08 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.35m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=BACKGROUND_TASK | Net=WIFI | Batt=2%
+       35. 2026-12-13 05:27:29 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.35m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=OFFLINE_QUEUE | Net=WIFI | Batt=2%
+       36. 2026-12-13 05:24:33 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10956.83m (Radius=20m) | Acc=+/-156.9m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       37. 2026-12-13 05:24:26 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.35m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=OFFLINE_QUEUE | Net=WIFI | Batt=2%
+       38. 2026-12-13 05:21:23 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.35m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=OFFLINE_QUEUE | Net=WIFI | Batt=2%
+       39. 2026-12-13 05:20:51 PM PHT | Teacher #1 (Redacted) | Android Device #1 (Redacted) | Dist=10956.83m (Radius=20m) | Acc=+/-156.9m | Status=LOAFING_ALERT | Src=BACKGROUND_TASK | Net=CELLULAR | Batt=93%
+       40. 2026-12-13 05:18:21 PM PHT | Teacher #2 (Redacted) | Android Device #2 (Redacted) | Dist=11.35m (Radius=20m) | Acc=+/-100.0m | Status=INSIDE | Src=OFFLINE_QUEUE | Net=WIFI | Batt=2%
+
+6. STUDENT QR SCANS & OFFLINE SYNC (CANDIDATE DATA FOR TABLE 3)
+{
+  "total_daily_attendance": 1885,
+  "daily_status_breakdown": {
+    "PRESENT": 1438,
+    "LATE": 287,
+    "ABSENT": 134,
+    "EXCUSED": 26
+  },
+  "total_class_attendance": 1982,
+  "class_status_breakdown": {
+    "PRESENT": 1580,
+    "LATE": 313,
+    "ABSENT": 87,
+    "EXCUSED": 2
+  },
+  "class_scan_method_breakdown": {
+    "QR": 1870,
+    "MANUAL": 112
+  },
+  "client_scan_uuid_check": {
+    "total_with_uuid": 347,
+    "unique_uuids": 347,
+    "duplicate_uuids": 0
+  },
+  "recent_scan_dates": {
+    "2026-12-13": 119,
+    "2026-12-12": 12,
+    "2026-12-11": 40,
+    "2026-12-10": 40,
+    "2026-12-09": 40,
+    "2026-12-08": 71,
+    "2026-12-07": 72,
+    "2026-12-04": 32,
+    "2026-12-03": 32,
+    "2026-12-02": 72,
+    "2026-12-01": 80,
+    "2026-11-30": 32,
+    "2026-11-27": 255,
+    "2026-11-26": 254,
+    "2026-11-25": 257
+  }
+}
+
+7. ALERTS & LOAFING INCIDENTS
+{
+  "total_incidents": 140,
+  "incident_type_breakdown": {
+    "STUDENT_CUTTING_CLASS": 124,
+    "TEACHER_OUTSIDE_GEOFENCE": 9,
+    "EXPIRED_EXIT_PASS": 5,
+    "TEACHER_SIGNAL_LOST": 2
+  },
+  "incident_status_breakdown": {
+    "CONFIRMED_LOAFING": 110,
+    "EXCUSED": 13,
+    "RETURNED": 11,
+    "OPEN": 6
+  },
+  "recent_20_incidents": [
+    {
+      "incident_type": "TEACHER_OUTSIDE_GEOFENCE",
+      "status": "OPEN",
+      "detected_at": "2026-12-13 04:28:28 PM PHT",
+      "resolved_at": null
+    },
+    {
+      "incident_type": "STUDENT_CUTTING_CLASS",
+      "status": "OPEN",
+      "detected_at": "2026-12-13 04:28:28 PM PHT",
+      "resolved_at": null
+    },
+    {
+      "incident_type": "TEACHER_OUTSIDE_GEOFENCE",
+      "status": "OPEN",
+      "detected_at": "2026-12-13 03:51:31 PM PHT",
+      "resolved_at": null
+    },
+    {
+      "incident_type": "STUDENT_CUTTING_CLASS",
+      "status": "OPEN",
+      "detected_at": "2026-12-13 03:51:31 PM PHT",
+      "resolved_at": null
+    },
+    {
+      "incident_type": "TEACHER_OUTSIDE_GEOFENCE",
+      "status": "OPEN",
+      "detected_at": "2026-12-13 01:07:47 PM PHT",
+      "resolved_at": null
+    },
+    {
+      "incident_type": "TEACHER_OUTSIDE_GEOFENCE",
+      "status": "RETURNED",
+      "detected_at": "2026-12-13 12:44:24 PM PHT",
+      "resolved_at": "2026-12-13 12:51:07 PM PHT"
+    },
+    {
+      "incident_type": "EXPIRED_EXIT_PASS",
+      "status": "OPEN",
+      "detected_at": "2026-12-10 01:40:13 PM PHT",
+      "resolved_at": null
+    },
+    {
+      "incident_type": "EXPIRED_EXIT_PASS",
+      "status": "CONFIRMED_LOAFING",
+      "detected_at": "2026-12-08 05:31:53 PM PHT",
+      "resolved_at": "2026-12-08 05:32:06 PM PHT"
+    },
+    {
+      "incident_type": "STUDENT_CUTTING_CLASS",
+      "status": "EXCUSED",
+      "detected_at": "2026-12-08 05:22:34 PM PHT",
+      "resolved_at": "2026-12-08 05:28:21 PM PHT"
+    },
+    {
+      "incident_type": "TEACHER_OUTSIDE_GEOFENCE",
+      "status": "RETURNED",
+      "detected_at": "2026-12-08 05:16:37 PM PHT",
+      "resolved_at": "2026-12-08 05:17:19 PM PHT"
+    },
+    {
+      "incident_type": "STUDENT_CUTTING_CLASS",
+      "status": "CONFIRMED_LOAFING",
+      "detected_at": "2026-12-08 03:10:11 PM PHT",
+      "resolved_at": "2026-12-08 05:28:14 PM PHT"
+    },
+    {
+      "incident_type": "TEACHER_OUTSIDE_GEOFENCE",
+      "status": "EXCUSED",
+      "detected_at": "2026-12-06 03:10:11 PM PHT",
+      "resolved_at": "2026-12-06 04:10:11 PM PHT"
+    },
+    {
+      "incident_type": "TEACHER_SIGNAL_LOST",
+      "status": "EXCUSED",
+      "detected_at": "2026-12-03 04:57:28 PM PHT",
+      "resolved_at": "2026-12-08 05:58:40 PM PHT"
+    },
+    {
+      "incident_type": "TEACHER_SIGNAL_LOST",
+      "status": "RETURNED",
+      "detected_at": "2026-12-02 01:42:47 PM PHT",
+      "resolved_at": "2026-12-02 05:19:58 PM PHT"
+    },
+    {
+      "incident_type": "TEACHER_OUTSIDE_GEOFENCE",
+      "status": "RETURNED",
+      "detected_at": "2026-12-02 08:35:42 AM PHT",
+      "resolved_at": "2026-12-02 05:24:31 PM PHT"
+    },
+    {
+      "incident_type": "EXPIRED_EXIT_PASS",
+      "status": "CONFIRMED_LOAFING",
+      "detected_at": "2026-12-01 10:55:51 PM PHT",
+      "resolved_at": "2026-12-01 11:04:38 PM PHT"
+    },
+    {
+      "incident_type": "STUDENT_CUTTING_CLASS",
+      "status": "CONFIRMED_LOAFING",
+      "detected_at": "2026-12-01 10:55:51 PM PHT",
+      "resolved_at": "2026-12-01 11:03:24 PM PHT"
+    },
+    {
+      "incident_type": "STUDENT_CUTTING_CLASS",
+      "status": "CONFIRMED_LOAFING",
+      "detected_at": "2026-12-01 10:55:51 PM PHT",
+      "resolved_at": "2026-12-01 11:01:36 PM PHT"
+    },
+    {
+      "incident_type": "STUDENT_CUTTING_CLASS",
+      "status": "CONFIRMED_LOAFING",
+      "detected_at": "2026-12-01 10:55:51 PM PHT",
+      "resolved_at": "2026-12-01 11:04:44 PM PHT"
+    },
+    {
+      "incident_type": "STUDENT_CUTTING_CLASS",
+      "status": "CONFIRMED_LOAFING",
+      "detected_at": "2026-12-01 10:55:51 PM PHT",
+      "resolved_at": "2026-12-01 11:03:59 PM PHT"
+    }
+  ]
+}
+
+8. EXIT PASSES, TEACHER ATTENDANCE & DTRs
+{
+  "total_exit_passes": 13,
+  "exit_pass_scope_breakdown": {
+    "TEACHER": 8,
+    "STUDENT": 5
+  },
+  "exit_pass_approved_breakdown": {
+    "true": 7,
+    "false": 6
+  },
+  "total_teacher_daily_attendance": 233,
+  "teacher_daily_status_breakdown": {
+    "ON_TIME": 173,
+    "PRESENT": 40,
+    "LATE": 20
+  },
+  "teacher_on_device_verified_breakdown": {
+    "true": 232,
+    "false": 1
+  },
+  "total_monthly_time_records_dtr": 21,
+  "dtr_submitted_breakdown": {
+    "true": 16,
+    "false": 5
+  },
+  "dtr_approved_breakdown": {
+    "false": 15,
+    "true": 6
+  },
+  "total_manual_time_log_requests": 3
+}
+
+9. AUDIT LOGS, PILOT ACTIVITY & IN-APP FEEDBACK
+{
+  "total_audit_logs": 1956,
+  "audit_action_breakdown": {
+    "EXPORT": 962,
+    "VIEW": 287,
+    "LOGIN": 186,
+    "RESOLVE": 127,
+    "LOGOUT": 100,
+    "UPDATE": 78,
+    "PDF": 58,
+    "PRINT": 26,
+    "DEV_REJECT": 24,
+    "CREATE": 23,
+    "LOGIN_FAIL": 15,
+    "BIO_ENROLL": 14,
+    "RESET_DEV": 13,
+    "FLUSH": 9,
+    "APPROVE": 7,
+    "PROFILE": 7,
+    "DELETE": 6,
+    "UNLOCK_ALL": 5,
+    "VERIFY": 2,
+    "BULK_ABSENT": 2,
+    "LOCKOUT": 1,
+    "BIO_REJECT": 1,
+    "LOCKED": 1,
+    "RETURN": 1,
+    "SUBMIT": 1
+  },
+  "audit_table_breakdown": {
+    "deped_reports": 1260,
+    "auth_user": 327,
+    "loafing_incidents": 163,
+    "teacher_profiles": 60,
+    "edfi_export": 37,
+    "class_attendance": 23,
+    "user_profiles": 22,
+    "campus_boundaries": 14,
+    "class_periods": 11,
+    "system_cache": 9,
+    "exit_passes": 9,
+    "monthly_time_records": 7,
+    "subjects": 4,
+    "students": 4,
+    "teacher_location_pings": 2,
+    "manual_time_log_requests": 2,
+    "school_holidays": 1,
+    "system_feedback": 1
+  },
+  "total_system_feedback": 1,
+  "users_who_have_logged_in": {
+    "total_accounts": 39,
+    "logged_in_at_least_once": 0
+  },
+  "accounts_active_last_7_days_or_pilot": 0,
+  "recent_feedback_metadata": [
+    {
+      "category": "BUG",
+      "rating": 4,
+      "status": "NEW",
+      "created_at": "2026-12-12 02:32:04 PM PHT"
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+## 1. Language, Naming & Code Quality
+* **Simple, Everyday English Everywhere:** Use clear, plain English in all explanations, UI labels, alerts, comments, and variable names—never use confusing technical jargon.
+* **Complete, Ready-to-Run Code Only:** Always provide full, clean, working code with zero skipped sections, stubs, or unfinished placeholders.
+* **Strict, Uniform Versioning:** Keep version numbers locked and consistent across the entire project (backend, web, mobile, installers, and documentation—starting cleanly at `1.0.0` for initial builds).
+* **Strict Domain-Term Consistency:** Once official names and role labels are chosen for a system, use them consistently across code, database columns, UI text, and documentation—never mix in retired or banned terms.
+
+## 2. Data Integrity & Database Architecture
+* **Zero Mock or Fake Data:** Never generate mock data, dummy records, or fake placeholder names unless explicitly requested—always wire screens to real database queries.
+* **Normalized 3NF Schema Design:** Structure databases in Third Normal Form (3NF) with clean relationships and database-enforced constraints.
+* **Row-Level Security & Strict Scoping:** Enforce Row-Level Security (RLS) and strict per-user/per-role query scoping so users can only view or modify data they are authorized to access.
+* **Offline-First & Duplicate-Free Syncing:** When a system needs to survive weak or dropped internet, save records locally on the device and attach unique record IDs so re-uploading never creates duplicates.
+
+## 3. Security, Privacy & Access Control
+* **Full-Stack Role-Based Access Control (RBAC):** Enforce explicit role permissions at every layer—database, backend API, web portal, and mobile app—and verify them across all roles.
+* **Defense Against Cyber Attacks:** Always apply strict input validation, URL safety checks, and parameterized queries to block injection, tampering, and unauthorized requests.
+* **No Hardcoded Secrets or Configs:** Never hardcode API keys, credentials, or environment-specific URLs directly in source code.
+* **Privacy-First Verification:** Keep biometric verification (fingerprint, face unlock, or PIN) strictly on the user's own device—never upload or store raw face photos or fingerprint data on the server.
+
+## 4. UI, UX & Shared Components
+* **Centralized Theme & Reusable Components:** Reuse shared UI components, centralized theme colors, and consistent font sizes—avoid stray hardcoded hex colors or one-off inline styles.
+* **No Raw Browser Popups:** Never use `window.alert`, `window.confirm`, or `window.prompt`; always use clean, custom in-app modals, banners, and toast notifications.
+* **Production-Grade Polish:** Keep layouts, tables, forms, and navigation consistent and responsive across web, desktop, and mobile builds.
+
+## 5. Pure-Software & Lean Infrastructure
+* **Zero Unnecessary External Hardware:** Build pure-software workflows using existing built-in device hardware (laptop webcams, phone cameras, built-in GPS, and phone locks) rather than adding USB/Bluetooth barcode guns, RFID cards, turnstiles, kiosks, or SMS modems.
+* **Push Notifications Over SMS:** Deliver real-time alerts through in-app or mobile push notifications instead of SMS queues or paid SMS gateways.
+* **Lean Deployment (No Unneeded Overhead):** Avoid heavy or unnecessary infrastructure (such as Docker setups or custom browser security flags) when direct, native, or cloud-managed deployments work cleanly.
+
+## 6. Project Organization, Operations & Release Gates
+* **Clean, Role-Specific Folder Structure:** Keep backend, web, mobile, documentation, and operational scripts cleanly separated into modular folders.
+* **Documented Windows Operational Scripts:** Maintain clean Windows `.bat` and PowerShell scripts for routine tasks and full-code exports (automatically excluding `node_modules` and external libraries).
+* **Strict "No Push / No Sync" Approval Gate:** Never push code, sync remote databases, run destructive migrations, or overwrite shared documents without explicit approval first.
+* **Automated Auditing & Bug Diagnostics:** Back every system with automated tests, permission/quality audit scripts, and clear diagnostic guidance to catch bugs and regressions before release.
+
+If you want, I can turn this list into a reusable **Master System Rules (`SYSTEM_RULES.md`)** prompt template that you can drop straight into any new project folder or AI chat.
+
+
+
+
+1. **Simple, Clear Everyday English:** Use plain, easy-to-understand English in all explanations, UI labels, alerts, error messages, code comments, variable names, and documentation. Avoid confusing technical jargon.
+2. **Real Data Only (No Mock or Fake Data):** Never generate mock data, fake records, or placeholder names unless explicitly asked. Always use real database-backed queries, real migrations, and real system state.
+3. **Complete, Ready-to-Run Code:** Always deliver full, clean, working code with zero skipped sections, `// TODO` stubs, `...` ellipses, or unfinished placeholders.
+4. **Reuse Centralized Design & Shared Components:** Always reuse centralized theme colors, font sizes, shared UI components, and shared core logic instead of duplicating styles or code.
+5. **Defense-in-Depth Cybersecurity:** Apply strict input validation and URL checks everywhere to prevent cyber attacks, enforce server-side Role-Based Access Control (RBAC), protect secrets, harden every layer against hacking, and never expose raw system errors or stack traces to end users.
+6. **No Push or Sync Without Explicit Approval:** Never run `git push`, remote branch syncs, or remote deployments without first presenting the changes and receiving explicit approval.
+7. **Uniform Version Numbers (Without Altering Logic):** Keep system and app version numbers uniform across every file and module (such as `1.0.0`). When standardizing versions, change only the version numbers—do not alter working application code or third-party dependency versions.
+8. **Cybersecurity-Ready Status Logs:** Maintain structured, detailed backend status and security audit logs built for cybersecurity personnel, with sensitive data redacted and attack/error signals clearly tracked.
+9. **Automated Bug Detection with Root-Cause Explanations:** Include diagnostic code that automatically identifies system bugs, explains *why* each bug happened in plain English, and provides clear steps on *how to fix it*.
+10. **Verified Accuracy & Official Sources:** Ensure all system content, domain rules, and machine learning outputs are genuinely accurate, tested, calibrated to avoid false positives, and backed by verified official or primary sources.
+11. **Complete System Documentation & Developer SOPs:** Maintain full, up-to-date system documentation, a complete developer's onboarding guide, and step-by-step procedures for finding, isolating, and fixing bugs.
+12. **Inspect First & Verify Locally:** Always inspect existing files before editing, and verify that local builds and automated tests pass before considering any task finished.
+
+Project-specific rules tied only to a single app are excluded above so this checklist stays directly reusable for any new system you build.
+
+
+The earliest turns of this conversation (prior to the `DOMOVE_ALL_CODE_2.txt` audit) have scrolled out of the active context window, so if you shared a specific custom block titled **"NON-NEGOTIABLE GUARDRAILS (STRICTLY ENFORCED)"** at the very start of the chat, I can no longer read that original message verbatim.
+
+Below are all the **system-agnostic non-negotiable guardrails and engineering rules** captured across the visible conversation and prompts that apply to any system you build:
+
+### 1. Security, Zero-Trust & Defense-in-Depth RBAC
+* **Multi-Layer Role-Based Access Control (Never UI-Only):** Enforce role permissions simultaneously across three layers—(1) Database RLS + `SECURITY DEFINER` RPC role checks (`SET search_path = public`, `REVOKE ALL ... FROM PUBLIC`), (2) Backend API permission classes returning strict `401 Unauthorized` / `403 Forbidden`, and (3) Frontend route/navigation guards with explicit Access Denied views and automatic lockout for deactivated accounts (`is_active = false`).
+* **Anti-Escalation & Last-Admin Protection:** Prevent users from self-promoting roles, self-verifying records, or reactivating suspended accounts via database triggers and RLS; block admins from demoting or deactivating themselves or the last active admin.
+* **Zero Hardcoded Secrets or Credentials:** Never store private keys, service-role tokens, or third-party API keys in client `.env` files, and never pre-fill login credentials in forms. Always read secrets from server-side environment variables (with clean sandbox fallbacks for demos).
+* **Strict Input, URL & Output Sanitization:** Escape all dynamic text rendered into HTML, WebViews, or map popups (`escapeHtml`) to prevent XSS; allow only safe `https://` URLs (blocking `javascript:`, `data:`, `vbscript:`, `file:`, and embedded credentials); protect CSV exports against formula injection.
+* **Server-Authoritative Cryptography & Idempotency:** Verify signatures strictly against server-registered keys (never trust self-asserted public keys embedded in payloads), and enforce `idempotency_key` deduplication on all state transitions, sync batches, and payment/webhook handlers.
+
+### 2. Full CRUD & 3NF Data Integrity
+* **Complete Working Edit Flows for Every Editable Entity:** Never leave screens or tables Read-only or Create-only when users or admins need to edit them. Pre-populate all existing values, validate both client-side and server-side, display inline errors without wiping form input, persist cleanly, and refresh UI state immediately.
+* **Safe Delete vs. Immutability (Strict 3NF):**
+  * **Mutable user entities:** Support full Create, Read, Update, and Delete behind accessible confirmation dialogs.
+  * **Referenced master data & user accounts:** Use Soft-Delete / Archive / Deactivate (`is_active = false`) instead of destructive hard deletes so historical foreign keys and receipts never break (handle `409 Conflict` gracefully with an Archive fallback).
+  * **Financial & security audit ledgers:** Keep strictly append-only (no destructive `DELETE` or silent amount rewrites); allow only Create, Read, pending-state edits before settlement, and audited Revoke/Void/Reversal entries.
+* **Idempotent, Expand-Only Migrations:** Write every SQL migration to be safely re-runnable (`IF NOT EXISTS`, `CREATE OR REPLACE`) and follow Expand-and-Contract zero-downtime migration discipline (no destructive column drops or renames while an older app version is live).
+
+### 3. High-Concurrency Scalability & Performance Budgets
+* **Strict Server-Side Pagination Everywhere:** Cap every list API endpoint and UI table (`page_size` at most `50`, default `25`); debounce text search inputs and guard against stale out-of-order responses.
+* **Zero Direct Production Hits to Rate-Limited Public APIs:** Route map tiles, geocoding, and routing through backend proxies with Redis TTL caching rather than letting client devices hit public free-tier endpoints directly.
+* **No Unbounded Realtime Fan-Out or Hot Scans:** Replace global unfiltered database broadcasts with geo-sharded or user-scoped channels, eliminate per-request `LATERAL` full-table aggregations using trigger-maintained counters, and batch high-frequency telemetry writes.
+* **Thundering-Herd & Queue Protection:** Use full random jitter exponential backoff on all retry loops with bounded max-retry caps, multiplex database sockets via PgBouncer (transaction pooling), and split ephemeral cache Redis (`allkeys-lru`) from durable task-broker Redis (`noeviction` + AOF) so critical background jobs are never evicted.
+
+### 4. Cross-Platform UX, Offline Resilience & Verification
+* **Zero Native Browser Blocking Dialogs:** Never use `window.prompt()`, `window.confirm()`, or raw multi-button `Alert.alert()` on web; always use cross-platform confirmation helpers (`confirmAction` / `showNotice`) on mobile and accessible modal dialogs on web.
+* **Resilient Boot & Clean Sign-Out Hygiene:** Guard startup/session hydration with bounded timeouts, `try/catch/finally` error recovery, and graceful schema fallbacks so apps never freeze on a splash screen; on sign-out, immediately stop background tasks and clear local tokens and outbox caches.
+* **Inspect First & Verify Before Completion:** Always inspect existing files before editing (never guess symbol names or schemas), and prove every change with zero-error, zero-warning typechecks, linters, and automated tests covering all CRUD operations, RBAC boundaries (`401`/`403`), and `409` immutability rules.
+
+If there were additional rules from your original opening prompt that are missing above, paste them here and I can merge them into one master reusable template for all your future projects.

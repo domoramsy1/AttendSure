@@ -1,7 +1,7 @@
 {
   "name": "frontend",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "AttendSure: Geofencing System for Attendance and Loafing Monitoring",
   "homepage": "https://attendsure.app",
   "author": {
